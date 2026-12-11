@@ -6,11 +6,13 @@
 
 **Estimated length:** about 25–30 hours of video (roughly 35% theory, 65% hands-on).
 
+**Tech stack:** Python · OpenAI API (chat + embeddings) · **LangChain** (loaders, splitters, prompts, vector stores) · **LangGraph** (the RAG flow as a graph, later agents) · Chroma → Qdrant · FastAPI · Streamlit · Redis/Postgres · Docker.
+
 ---
 
 ## How the code is organized (it stays the same for the whole course)
 
-Every folder has one job. To swap a vendor (OpenAI → Ollama, Chroma → Qdrant), you change one file and nothing else.
+Every folder has one job. To swap a component (one OpenAI model for another, Chroma → Qdrant), you change one small function and nothing else.
 
 ```
 documind/
@@ -18,10 +20,10 @@ documind/
 │   ├── config.py              # all settings in one place (pydantic-settings + .env)
 │   ├── main.py                # FastAPI entry point
 │   │
-│   ├── providers/             # "plugs" for outside services, swappable
-│   │   ├── llm/               #   base.py, openai_llm.py, ollama_llm.py
-│   │   ├── embeddings/        #   base.py, openai_embed.py, hf_embed.py
-│   │   └── vectorstore/       #   base.py, chroma_store.py, qdrant_store.py
+│   ├── providers/             # "plugs" for outside services: one factory function each
+│   │   ├── llm.py             #   get_llm()          → ChatOpenAI
+│   │   ├── embeddings.py      #   get_embeddings()   → OpenAIEmbeddings
+│   │   └── vectorstore.py     #   get_vector_store() → Chroma (later Qdrant)
 │   │
 │   ├── ingestion/             # documents → chunks → vectors
 │   │   ├── loaders.py
@@ -38,14 +40,17 @@ documind/
 │   │   ├── prompts.py
 │   │   └── generator.py
 │   │
-│   ├── memory/                # chat history and sessions
-│   ├── agents/                # tools, routing, agentic RAG (added later)
+│   ├── graph/                 # LangGraph: the "orchestra conductor"
+│   │   ├── state.py           #   what flows between steps (question, documents, answer)
+│   │   ├── nodes.py           #   one function per step (retrieve, generate, ...)
+│   │   └── builder.py         #   wires the nodes into a graph
+│   │
+│   ├── memory/                # chat history and sessions (added later)
+│   ├── tools/                 # tools for agentic RAG: web search, SQL (added later)
 │   ├── guardrails/            # input/output safety (added later)
 │   ├── cache/                 # semantic cache (added later)
 │   ├── observability/         # logging, tracing, metrics (added later)
 │   │
-│   ├── services/
-│   │   └── chat_service.py    # the "orchestra conductor" that wires the modules together
 │   └── api/
 │       ├── routes/            # chat.py, documents.py, health.py
 │       └── schemas.py         # request/response models
@@ -58,24 +63,26 @@ documind/
 └── pyproject.toml
 ```
 
-**The one pattern to learn:** every provider has a small base class, and the rest of the code depends only on that base class.
+**The two patterns to learn:**
+
+1. **Factories.** LangChain already defines common interfaces (`BaseChatModel`, `Embeddings`, `VectorStore`). We create each component in exactly one function, and the rest of the code only uses the interface.
 
 ```python
-# app/providers/llm/base.py
-from abc import ABC, abstractmethod
+# app/providers/llm.py
+from langchain_openai import ChatOpenAI
 
-class BaseLLM(ABC):
-    @abstractmethod
-    def generate(self, prompt: str) -> str: ...
+def get_llm(settings) -> ChatOpenAI:
+    return ChatOpenAI(model=settings.llm_model, temperature=settings.temperature,
+                      api_key=settings.openai_api_key)
+```
 
-# app/providers/llm/openai_llm.py
-class OpenAILLM(BaseLLM):
-    def generate(self, prompt: str) -> str:
-        ...  # call the API
+2. **A graph of small steps.** The RAG flow is a LangGraph graph. Every new feature is a new node or edge, so the flow stays easy to read.
 
-# app/providers/llm/__init__.py — a factory that reads the config
-def get_llm(settings) -> BaseLLM:
-    return {"openai": OpenAILLM, "ollama": OllamaLLM}[settings.llm_provider](settings)
+```
+v0.1:   START → retrieve → generate → END
+v0.3:   START → rewrite_question → retrieve → generate → END
+v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► generate → END
+                       └─► web_search ─────────────────┘
 ```
 
 ---
@@ -85,19 +92,23 @@ def get_llm(settings) -> BaseLLM:
 ### Section 1: Course introduction and setup
 - 🎓 What "AI system design" means and how it differs from "calling an LLM API". A tour of the final architecture diagram.
 - 🎓 How to follow the course: git tags, one repo, step-by-step growth.
-- 🛠️ Install Python, `uv` and VS Code, create the project skeleton, and set up `.env` and `config.py`.
+- 🎓 Why LangChain and LangGraph: what they give you, and what they hide.
+- 🛠️ Install Python, `uv` and VS Code, get an OpenAI API key, create the project skeleton, and set up `.env` and `config.py`.
+- 🛠️ First LLM call with LangChain's `ChatOpenAI`.
 
 ### Section 2: The building blocks of LLM apps (theory-heavy)
 - 🎓 Tokens, context windows, temperature, and how cost and latency scale.
 - 🎓 Embeddings and vector similarity (cosine and dot product), with a visual intuition.
 - 🎓 Why we need RAG: hallucinations, knowledge cutoffs and private data. RAG vs fine-tuning vs long context.
 - 🎓 The RAG flow: **Ingest → Index → Retrieve → Augment → Generate**.
-- 🛠️ Notebook: embed 10 sentences, then find the nearest neighbours by hand with NumPy.
+- 🛠️ Count tokens and estimate cost at scale with `tiktoken`.
+- 🛠️ Embed 10 sentences with `OpenAIEmbeddings`, then find the nearest neighbours by hand with NumPy.
 
 ### Section 3: Build v0, a naive RAG in one file
-- 🛠️ `naive_rag.py` (about 80 lines): load a PDF, split it, embed it, store it in Chroma, retrieve, and answer.
+- 🛠️ `naive_rag.py` (about 60 lines of LangChain): load documents, split them, embed them, store them in Chroma, retrieve, and answer.
 - 🎓 Why a single file breaks down: it's hard to test, hard to swap parts and hard to scale.
-- 🛠️ **Refactor into modules**: `providers/`, `ingestion/`, `retrieval/`, `generation/`, `services/chat_service.py`.
+- 🎓 LangGraph basics: state, nodes, edges.
+- 🛠️ **Refactor into modules**: `providers/`, `ingestion/`, `retrieval/`, `generation/`, and the RAG flow as a LangGraph graph in `graph/`.
 - 🏷️ Tag `v0.1`: a working CLI chatbot.
 
 ---
@@ -114,7 +125,7 @@ def get_llm(settings) -> BaseLLM:
 ### Section 5: Vector databases
 - 🎓 How ANN search works (HNSW and IVF, intuition only) and the recall vs speed trade-off.
 - 🎓 Comparing Chroma, Qdrant, pgvector, Pinecone and Weaviate, and when to use which.
-- 🛠️ Add `qdrant_store.py` behind the same `BaseVectorStore`, then switch with one config line.
+- 🛠️ Add Qdrant (`langchain-qdrant`) to the `get_vector_store()` factory, then switch with one config line.
 - 🛠️ Metadata filtering and namespaces/collections.
 
 ### Section 6: Advanced retrieval
@@ -161,7 +172,7 @@ def get_llm(settings) -> BaseLLM:
 - 🎓 Workflows vs agents, tool calling, and the ReAct pattern.
 - 🛠️ Query routing: decide between the vector DB, web search, a SQL database or answering directly.
 - 🛠️ Corrective RAG / Self-RAG: grade the retrieved docs, retry, or fall back to web search.
-- 🛠️ Build the agent graph with LangGraph in the `agents/` module.
+- 🛠️ Grow the LangGraph graph with conditional edges (routing, grading, retries) and add tools in `tools/`.
 - 🎓 When **not** to use agents: cost, latency and unpredictability.
 
 ### Section 12: Multi-modal and multi-source RAG (optional/advanced)
@@ -214,7 +225,7 @@ def get_llm(settings) -> BaseLLM:
 
 ### Section 20: Reliability and resilience
 - 🛠️ Retries with backoff, timeouts and circuit breakers.
-- 🛠️ Fallback LLM providers (provider A is down → switch to provider B).
+- 🛠️ Fallback models with LangChain's `with_fallbacks()` (primary model fails → switch to a backup model).
 - 🛠️ Rate limiting per user, plus graceful degradation.
 
 ### Section 21: Containerization and deployment

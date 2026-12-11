@@ -6,40 +6,43 @@ and finally make it production-ready (evaluation, security, observability, deplo
 
 Full course outline: **[syllabus.md](syllabus.md)**
 
+**Stack:** Python · OpenAI API · LangChain · LangGraph · Chroma · (later) FastAPI, Streamlit, Redis, Docker
+
 ---
 
 ## 1. How this repository works
 
-The course is organized as **one project that grows over time**. Every section lives on its own git branch,
-and every branch **builds on top of the previous one**:
+The course is **one project that grows branch by branch**. Every section lives on its own git branch,
+and every branch **contains the one before it**:
 
 ```
-main ──► section-01-setup ──► section-02-llm-foundations ──► section-03-naive-rag ──► ...
-         (project skeleton)    (tokens & embeddings demos)    (first working chatbot, v0.1)
+main ──► 01-setup ──► 02-llm-foundations ──► 03-naive-rag ──► ...
+         skeleton      tokens & embeddings     first chatbot (v0.1)
 ```
 
-| Branch | What you get | Milestone |
-|---|---|---|
-| `main` | Syllabus and this guide | – |
-| `section-01-setup` | Project skeleton, `uv` setup, central config | – |
-| `section-02-llm-foundations` | Token, cost & embedding experiments | – |
-| `section-03-naive-rag` | Naive one-file RAG → refactored modular RAG chatbot (CLI) | **v0.1** |
-| *more sections coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
+| # | Branch | What it adds | You learn |
+|---|---|---|---|
+| – | `main` | Syllabus and this guide | How the course is organized |
+| 1 | `01-setup` | Project skeleton, central config, first `ChatOpenAI` call, tests + CI | AI system design, uv, settings, offline tests |
+| 2 | `02-llm-foundations` | Token/cost calculator, embeddings by hand | Tokens, context windows, cost, embeddings, why RAG |
+| 3 | `03-naive-rag` | One-file RAG → modular RAG chatbot with a LangGraph flow (CLI) | The RAG pipeline, LangChain components, LangGraph state/nodes/edges |
+| … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
 
 **To follow along:**
 
 ```bash
 git clone https://github.com/krishnaik06/AIsystemdesign.git
 cd AIsystemdesign
-git checkout section-01-setup        # start here
-# ...watch the lectures, read sections/01-*/README.md, run the code...
-git checkout section-02-llm-foundations   # move on when ready
+git checkout 01-setup && uv sync          # start here
+# read sections/01-*/README.md, run the code, do the exercises
+git checkout 02-llm-foundations && uv sync   # move on when ready
 ```
 
-**To see exactly what changed in a section:**
+**The difference between two branches is the lesson:**
 
 ```bash
-git diff section-02-llm-foundations section-03-naive-rag --stat
+git diff 02-llm-foundations 03-naive-rag --stat     # which files changed
+git diff 02-llm-foundations 03-naive-rag -- app/    # the code changes
 ```
 
 ---
@@ -55,21 +58,24 @@ git diff section-02-llm-foundations section-03-naive-rag --stat
 │   ├── 02-llm-building-blocks/
 │   └── 03-naive-rag/
 ├── app/                 ← the DocuMind application (grows every section)
-├── scripts/             ← small helper scripts (e.g. check your setup)
+├── tests/               ← automated tests (run offline with fake models, no API key)
+├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
+├── .github/workflows/   ← CI: lint + tests on every push
 ├── pyproject.toml       ← dependencies (managed by uv)
-└── .env.example         ← copy to .env and add your API key
+└── .env.example         ← copy to .env and add your OpenAI API key
 ```
 
 **Rule of thumb:**
-- `sections/XX-*/README.md` = **theory + what we build + exercises** for that section.
+- `sections/NN-*/README.md` = the **step guide**: what's missing → theory → what you build → try it → exercises → what's next.
 - `app/` = **the real product code**. Each section adds or upgrades a few modules.
+- `tests/` = proof that it works. `uv run pytest -q` needs **no API key**.
 
 ---
 
 ## 3. Quick start
 
-Prerequisites: Python 3.11+, [uv](https://docs.astral.sh/uv/), an OpenAI API key (or [Ollama](https://ollama.com) for free local models).
+Prerequisites: Python 3.11+, [uv](https://docs.astral.sh/uv/), an [OpenAI API key](https://platform.openai.com/api-keys).
 
 ```bash
 # 1. Install dependencies into a local .venv
@@ -80,6 +86,9 @@ cp .env.example .env          # then put your OPENAI_API_KEY in .env
 
 # 3. Check everything works
 uv run python scripts/check_setup.py
+
+# 4. Run the tests (offline, free)
+uv run pytest -q
 ```
 
 From section 3 onwards you can chat with your documents:
@@ -108,26 +117,31 @@ flowchart LR
 
 | Step | Module | Job |
 |---|---|---|
-| Load | `app/ingestion/loaders.py` | Read files into `Document` objects (text + metadata) |
-| Chunk | `app/ingestion/chunker.py` | Split documents into small overlapping `Chunk`s |
-| Embed | `app/providers/embeddings/` | Turn text into vectors |
-| Store | `app/providers/vectorstore/` | Save vectors and search them |
+| Step | Module | Job |
+|---|---|---|
+| Load | `app/ingestion/loaders.py` | Read files into LangChain `Document`s (text + metadata) |
+| Chunk | `app/ingestion/chunker.py` | Split documents into small overlapping chunks |
+| Embed | `app/providers/embeddings.py` | `OpenAIEmbeddings`: turn text into vectors |
+| Store | `app/providers/vectorstore.py` | `Chroma`: save vectors and search them |
 | Retrieve | `app/retrieval/retriever.py` | Find the chunks most similar to the question |
-| Generate | `app/generation/` | Build the prompt and call the LLM |
-| Orchestrate | `app/services/chat_service.py` | Wire everything together: one `ask()` method |
+| Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer |
+| Orchestrate | `app/graph/` | A LangGraph graph wiring the steps: `retrieve → generate` |
 
-### The one design pattern used everywhere
+### The two design patterns used everywhere
 
-Every outside service (LLM, embeddings, vector DB) sits behind a **small base class**.
-The rest of the code only talks to the base class, so swapping OpenAI → Ollama or Chroma → Qdrant
-is a **one-line change in `.env`**, with no other code edits.
+**1. Factories for outside services.** The LLM, embeddings and vector store are each created in
+exactly **one function** (`get_llm()`, `get_embeddings()`, `get_vector_store()`). Everything else
+uses LangChain's standard interfaces, so changing a model or a vector database touches one file.
+
+**2. The flow is a graph.** The question-answering flow is a LangGraph `StateGraph`:
+a shared **state** (question, documents, answer) passes through small **nodes** (one function per step).
+New features = new nodes and edges, so the flow stays readable as it grows:
 
 ```
-app/providers/llm/
-├── base.py          ← BaseLLM: "anything with a generate() method"
-├── openai_llm.py    ← one implementation
-├── ollama_llm.py    ← another implementation
-└── __init__.py      ← get_llm(settings): picks one based on config
+v0.1:   START → retrieve → generate → END
+v0.3:   START → rewrite_question → retrieve → generate → END
+v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► generate → END
+                       └─► web_search ─────────────────┘
 ```
 
 ---
