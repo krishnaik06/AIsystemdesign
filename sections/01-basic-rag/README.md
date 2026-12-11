@@ -1,0 +1,229 @@
+# 01 · Basic RAG: a Working Chatbot, End to End
+
+**Where it fits:** the first working product. We build the whole pipeline,
+**Load → Chunk → Embed + Store → Retrieve → Generate**, with a CLI and a browser UI.
+Every later section improves one piece of it. 🏷️ This is **v0.1**.
+
+## The problem
+
+LLMs don't know **your** documents. They were trained before your handbook was written,
+they've never seen your private files, and when they don't know, they often make something up.
+
+**RAG (Retrieval-Augmented Generation)** fixes this without retraining the model:
+find the most relevant pieces of your documents, and put them into the prompt.
+
+```mermaid
+flowchart LR
+    subgraph Offline ["Ingestion: once per document"]
+        A[Files] --> B[Chunk] --> C[Embed] --> D[(Vector store)]
+    end
+    subgraph Online ["Every question"]
+        Q[Question] --> R[Retrieve top-k chunks] --> G[Prompt + LLM] --> ANS[Answer + sources]
+    end
+    D -.-> R
+```
+
+**Why RAG and not fine-tuning?** RAG is cheap, uses fresh data (re-ingest a file and it's updated),
+and can cite sources. Fine-tuning is for changing a model's *style or behaviour*, not for teaching it facts.
+
+## Lectures
+
+| # | Lecture | Type |
+|---|---|---|
+| 1.1 | What we'll build, and what "AI system design" means | 🎓 |
+| 1.2 | RAG in one picture | 🎓 |
+| 1.3 | Setup: uv, OpenAI key, `.env`, `config.py`, `check_setup.py` | 🛠️ |
+| 1.4 | RAG in one file with LangChain (`naive_rag.py`) | 🛠️ |
+| 1.5 | Why a single file breaks down | 🎓 |
+| 1.6 | LangGraph basics: state, nodes, edges | 🎓 |
+| 1.7 | Refactor: providers, ingestion, retrieval, generation, graph | 🛠️ |
+| 1.8 | The CLI and the Streamlit chat UI | 🛠️ |
+| 1.9 | Testing the whole flow offline, and CI | 🛠️ |
+
+---
+
+## 🎓 1.1 What is AI system design?
+
+Calling an LLM is **one line of code**. A real AI product needs answers to many more questions,
+and this course answers them one section at a time:
+
+| Question | Topic | Section |
+|---|---|---|
+| How do we answer well from messy documents? | Ingestion, vector DBs, retrieval | 2–5 |
+| How do other apps use it? Does it remember the chat? | API, UI, memory | 6–8 |
+| Can it decide *how* to answer (search the web, query a DB)? | Agentic RAG | 9 |
+| How do we know answers are correct? | Evaluation | 12 |
+| Can a user trick the bot? | Guardrails | 14 |
+| What does each answer cost, and how fast is it? | Performance and cost | 15 |
+| What is happening in production? | Observability | 16 |
+| What if 10,000 users arrive, or OpenAI is down? | Scaling, reliability | 17–18 |
+| How do we ship it? | Docker, CI/CD, cloud | 19 |
+
+---
+
+## 🛠️ 1.3 Setup
+
+```bash
+# Install uv  (Windows PowerShell)
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+#            (macOS / Linux)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+uv sync                                     # install everything into .venv
+cp .env.example .env                        # then paste your key after OPENAI_API_KEY=
+uv run python scripts/check_setup.py        # ✅ / ❌ for Python, .env, key, and a test call
+```
+
+**One place for settings: [app/config.py](../../app/config.py).** No `os.getenv()` scattered around the code:
+- **Type-checked:** `TEMPERATURE=very hot` fails at start-up with a clear error.
+- **Defaults in one place:** model, chunk size, top-k and so on.
+- **Secrets stay secret:** the key lives in `.env` (git-ignored), and `SecretStr` prints it as `**********`.
+
+---
+
+## 🛠️ 1.4 RAG in one file: [naive_rag.py](naive_rag.py)
+
+About 60 lines, top to bottom:
+
+| Step | LangChain piece |
+|---|---|
+| 1. Load | read `.md` files → `Document(page_content, metadata)` |
+| 2. Chunk | `RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)` |
+| 3. Embed + store | `InMemoryVectorStore.from_documents(chunks, OpenAIEmbeddings())` |
+| 4. Retrieve | `vector_store.as_retriever(search_kwargs={"k": 4})` |
+| 5. Generate | `ChatPromptTemplate` → `ChatOpenAI` (`prompt \| llm`) |
+
+**Key ideas in one line each:**
+- **Chunk:** LLM prompts have limited room, and small focused pieces are easier to match than whole files.
+- **Overlap:** a sentence cut in half at a chunk boundary still appears whole in one of the two chunks.
+- **Embedding:** text → a list of numbers where *similar meaning = nearby vectors*. So "holidays" finds "paid leave".
+- **`prompt | llm`:** LangChain's pipe syntax. The output of the left side goes into the right side.
+
+## 🎓 1.5 Why a single file breaks down
+
+| Problem in `naive_rag.py` | Consequence |
+|---|---|
+| Vectors live in memory | Every start re-embeds every document: slow, and you pay again |
+| Settings hard-coded | A different model or chunk size means editing code |
+| Everything at module level | Nothing can be tested without calling OpenAI |
+| Load, retrieve and answer tangled together | Improving retrieval later means rewriting the whole file |
+
+## 🎓 1.6 LangGraph basics
+
+LangGraph builds an app as a **graph**:
+
+| Concept | Meaning | In DocuMind |
+|---|---|---|
+| **State** | A shared dict that flows through the graph | `RAGState`: `question`, `documents`, `answer` |
+| **Node** | A function `state → updates` | `retrieve`, `generate` |
+| **Edge** | "after this node, run that one" | `START → retrieve → generate → END` |
+
+```mermaid
+flowchart LR
+    S((START)) --> R[retrieve<br/>question → documents] --> G[generate<br/>question + documents → answer] --> E((END))
+```
+
+Why bother for two steps? Because the graph **grows**. Later sections add nodes and *conditional* edges without rewriting the existing ones:
+
+```
+v0.3:   START → rewrite_question → retrieve → generate → END
+v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► generate → END
+                       └─► web_search ─────────────────┘
+```
+
+---
+
+## 🛠️ 1.7–1.9 What you build
+
+```
+app/
+├── config.py                ← all settings, read from .env
+├── providers/               ← ONE factory function per outside service
+│   ├── llm.py               ←   get_llm()          → ChatOpenAI
+│   ├── embeddings.py        ←   get_embeddings()   → OpenAIEmbeddings
+│   └── vectorstore.py       ←   get_vector_store() → Chroma, saved on disk
+├── ingestion/
+│   ├── loaders.py           ← .md / .txt / .pdf → Documents (PDF: one per page)
+│   ├── chunker.py           ← split_documents()
+│   └── pipeline.py          ← ingest() = load → chunk → store, with stable chunk ids
+├── retrieval/
+│   └── retriever.py         ← get_retriever()
+├── generation/
+│   ├── prompts.py           ← system prompt + numbered context for citations
+│   └── generator.py         ← generate_answer() = prompt | llm | parser
+├── graph/
+│   ├── state.py             ← RAGState
+│   ├── nodes.py             ← make_retrieve_node(), make_generate_node()
+│   └── builder.py           ← build_rag_graph() + create_rag_graph(settings)
+└── cli.py                   ← ingest / ask / chat / reset
+ui/streamlit_app.py          ← browser chat UI: upload files, chat, see sources
+scripts/check_setup.py       ← checks your setup
+data/sample/                 ← two fictional company documents to chat with
+tests/                       ← everything tested OFFLINE with fake models
+.github/workflows/ci.yml     ← lint + tests on every push
+```
+
+### How a question flows through the code
+
+```
+Streamlit chat box  or  cli.py ask "How many leave days?"
+  └─ graph.invoke({"question": ...})                     graph/builder.py
+       ├─ retrieve node → retriever.invoke(question)     graph/nodes.py → retrieval/retriever.py → Chroma
+       │     state["documents"] = [4 chunks]
+       └─ generate node → generate_answer(...)           graph/nodes.py → generation/generator.py
+             RAG_PROMPT + format_context(documents) → ChatOpenAI
+             state["answer"] = "You get 24 days of paid leave [1]."
+```
+
+### Design decisions worth noticing
+
+| Decision | Why |
+|---|---|
+| **Factories in `providers/`** | Changing a model or vector DB touches one function, not the whole app |
+| **Stable chunk ids** (hash of source + position + text) | Re-ingesting a file overwrites its chunks instead of duplicating them |
+| **Numbered context `[1] (source: …)`** | The model can cite sources, and users can check them |
+| **"I don't know based on the documents"** | Reduces hallucination when retrieval finds nothing useful |
+| **Node factories** (`make_retrieve_node(retriever)`) | Each node gets exactly what it needs, so tests can pass in fakes |
+| **`build_rag_graph()` vs `create_rag_graph()`** | One wires *any* components (tests); the other wires the *real* ones (app) |
+| **A thin UI** | Streamlit only shows things. The CLI and the UI call the same graph |
+| **Tests use fake models** | `uv run pytest` is free, fast and needs no API key, locally and in CI |
+
+---
+
+## ▶️ Try it
+
+```bash
+# The one-file version
+uv run python sections/01-basic-rag/naive_rag.py
+
+# The browser UI → click "Load sample documents", then ask away
+uv run streamlit run ui/streamlit_app.py
+
+# The CLI
+uv run python -m app.cli ingest                      # loads data/sample
+uv run python -m app.cli ask "How many days of paid leave do I get?"
+uv run python -m app.cli chat
+
+# Tests (no API key needed) and lint
+uv run pytest -q
+uv run ruff check .
+```
+
+Questions to try:
+- *How many days of paid leave do I get?* (answer in the handbook)
+- *Can I paste customer data into ChatGPT?* (answer in the IT policy)
+- *What's the laptop replacement policy, and who do I call if mine is stolen?* (needs **both** documents)
+- *What is the CEO's favourite colour?* (should say **I don't know**)
+
+## ✍️ Exercises
+
+1. Upload one of your own PDFs in the UI and ask about it. Do the sources show page numbers?
+2. Click **Load sample documents** twice. Why doesn't the chunk count double? (Hint: `chunk_id()`.)
+3. Set `TOP_K=1` in `.env` and restart. Which of the questions above get worse? Why?
+4. Set `CHUNK_SIZE=200`, clear the vector store, and load again. Compare the answers. (Section 2 studies this properly.)
+5. Add a node `log_question` between `START` and `retrieve` that prints the question. Only `nodes.py` and `builder.py` should change.
+
+## ⏭️ Still missing
+
+The bot works, but **quality is untested**: only `.md`, `.txt` and `.pdf` files load, chunking is one-size-fits-all, and chunks carry little metadata.
+**Next:** 02 · The ingestion pipeline in depth → `git checkout 02-ingestion`
