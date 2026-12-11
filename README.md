@@ -6,26 +6,26 @@ and finally make it production-ready (evaluation, security, observability, deplo
 
 Full course outline: **[syllabus.md](syllabus.md)**
 
-**Stack:** Python · OpenAI API · LangChain · LangGraph · Chroma · (later) FastAPI, Streamlit, Redis, Docker
+**Stack:** Python · OpenAI API · LangChain · LangGraph · Chroma · Streamlit · (later) FastAPI, Redis, Docker
 
 ---
 
 ## 1. How this repository works
 
-The course is **one project that grows branch by branch**. Every section lives on its own git branch,
-and every branch **contains the one before it**:
+The course is **one project that grows branch by branch**. We build a **working RAG chatbot first**,
+then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-setup ──► 02-llm-foundations ──► 03-naive-rag ──► ...
-         skeleton      tokens & embeddings     first chatbot (v0.1)
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► ...
+         working chatbot    better documents    a production vector DB
+         (v0.1)
 ```
 
 | # | Branch | What it adds | You learn |
 |---|---|---|---|
 | – | `main` | Syllabus and this guide | How the course is organized |
-| 1 | `01-setup` | Project skeleton, central config, first `ChatOpenAI` call, tests + CI | AI system design, uv, settings, offline tests |
-| 2 | `02-llm-foundations` | Token/cost calculator, embeddings by hand | Tokens, context windows, cost, embeddings, why RAG |
-| 3 | `03-naive-rag` | One-file RAG → modular RAG chatbot with a LangGraph flow (CLI) | The RAG pipeline, LangChain components, LangGraph state/nodes/edges |
+| 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/edges |
+| 2 | `02-ingestion` *(coming)* | More file types, chunking strategies, richer metadata | Why parsing and chunking decide answer quality |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
 
 **To follow along:**
@@ -33,16 +33,16 @@ main ──► 01-setup ──► 02-llm-foundations ──► 03-naive-rag ─�
 ```bash
 git clone https://github.com/krishnaik06/AIsystemdesign.git
 cd AIsystemdesign
-git checkout 01-setup && uv sync          # start here
-# read sections/01-*/README.md, run the code, do the exercises
-git checkout 02-llm-foundations && uv sync   # move on when ready
+git checkout 01-basic-rag && uv sync      # start here
+# read sections/01-basic-rag/README.md, run the code, do the exercises
+git checkout 02-ingestion && uv sync      # move on when ready
 ```
 
 **The difference between two branches is the lesson:**
 
 ```bash
-git diff 02-llm-foundations 03-naive-rag --stat     # which files changed
-git diff 02-llm-foundations 03-naive-rag -- app/    # the code changes
+git diff 01-basic-rag 02-ingestion --stat     # which files changed
+git diff 01-basic-rag 02-ingestion -- app/    # the code changes
 ```
 
 ---
@@ -54,10 +54,9 @@ git diff 02-llm-foundations 03-naive-rag -- app/    # the code changes
 ├── README.md            ← you are here (the map)
 ├── syllabus.md          ← the full course outline
 ├── sections/            ← lecture notes + hands-on scripts, one folder per section
-│   ├── 01-introduction-and-setup/
-│   ├── 02-llm-building-blocks/
-│   └── 03-naive-rag/
+│   └── 01-basic-rag/
 ├── app/                 ← the DocuMind application (grows every section)
+├── ui/                  ← the Streamlit chat app
 ├── tests/               ← automated tests (run offline with fake models, no API key)
 ├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
@@ -91,11 +90,13 @@ uv run python scripts/check_setup.py
 uv run pytest -q
 ```
 
-From section 3 onwards you can chat with your documents:
+Then chat with your documents, in the browser or the terminal:
 
 ```bash
-uv run python -m app.cli ingest data/sample     # documents → chunks → vectors
-uv run python -m app.cli chat                   # ask questions
+uv run streamlit run ui/streamlit_app.py        # browser UI → click "Load sample documents"
+
+uv run python -m app.cli ingest                 # or: documents → chunks → vectors
+uv run python -m app.cli chat                   #     and ask questions in the terminal
 ```
 
 ---
