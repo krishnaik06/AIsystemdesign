@@ -41,8 +41,8 @@ documind/
 │   │   └── generator.py
 │   │
 │   ├── graph/                 # LangGraph: the "orchestra conductor"
-│   │   ├── state.py           #   what flows between steps (question, documents, answer)
-│   │   ├── nodes.py           #   one function per step (retrieve, generate, ...)
+│   │   ├── state.py           #   what flows between steps (question, history, route, documents, answer)
+│   │   ├── nodes.py           #   one function per step (route, chat, retrieve, generate, ...)
 │   │   └── builder.py         #   wires the nodes into a graph
 │   │
 │   ├── memory/                # chat history and sessions (added later)
@@ -79,9 +79,12 @@ def get_llm(settings) -> ChatOpenAI:
 2. **A graph of small steps.** The RAG flow is a LangGraph graph. Every new feature is a new node or edge, so the flow stays easy to read.
 
 ```
-v0.1:   START → retrieve → generate → END
-v0.3:   START → rewrite_question → retrieve → generate → END
-v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► generate → END
+v0.1:   START → route ─┬─► chat ─────────────────────────────► END
+                       └─► retrieve → generate ──────────────► END
+v0.3:   START → route ─┬─► chat
+                       └─► rewrite_question → retrieve → generate → END
+v0.4:   START → route ─┬─► chat
+                       ├─► retrieve → grade_documents ─┬─► generate → END
                        └─► web_search ─────────────────┘
 ```
 
@@ -96,7 +99,8 @@ v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► g
 - 🛠️ `naive_rag.py` (about 60 lines of LangChain): the whole pipeline in one file.
 - 🎓 Why a single file breaks down, and LangGraph basics: state, nodes, edges.
 - 🛠️ **Refactor into modules**: `providers/`, `ingestion/`, `retrieval/`, `generation/`, and the RAG flow as a LangGraph graph in `graph/`.
-- 🛠️ A CLI (`ingest` / `ask` / `chat`) and a **Streamlit chat UI** with document upload and cited sources.
+- 🛠️ Routing with a conditional edge: small talk goes to a `chat` node, questions go to `retrieve → generate`. Chat history in every prompt.
+- 🛠️ A CLI (`ingest` / `ask` / `chat`) and a **Streamlit chat UI**: knowledge-base sidebar, cited sources, response time.
 - 🛠️ Offline tests with fake models, plus CI on every push.
 - 🏷️ Tag `v0.1`: a working RAG chatbot you can see in the browser.
 

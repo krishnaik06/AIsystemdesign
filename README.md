@@ -24,7 +24,7 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | # | Branch | What it adds | You learn |
 |---|---|---|---|
 | – | `main` | Syllabus and this guide | How the course is organized |
-| 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/edges |
+| 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow that also handles small talk, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/(conditional) edges |
 | 2 | `02-ingestion` *(coming)* | More file types, chunking strategies, richer metadata | Why parsing and chunking decide answer quality |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
 
@@ -93,7 +93,7 @@ uv run pytest -q
 Then chat with your documents, in the browser or the terminal:
 
 ```bash
-uv run streamlit run ui/streamlit_app.py        # browser UI → click "Load sample documents"
+uv run streamlit run ui/streamlit_app.py        # browser UI → click "Process Documents"
 
 uv run python -m app.cli ingest                 # or: documents → chunks → vectors
 uv run python -m app.cli chat                   #     and ask questions in the terminal
@@ -126,7 +126,7 @@ flowchart LR
 | Store | `app/providers/vectorstore.py` | `Chroma`: save vectors and search them |
 | Retrieve | `app/retrieval/retriever.py` | Find the chunks most similar to the question |
 | Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer |
-| Orchestrate | `app/graph/` | A LangGraph graph wiring the steps: `retrieve → generate` |
+| Orchestrate | `app/graph/` | A LangGraph graph: `route` → small talk (`chat`) or `retrieve → generate` |
 
 ### The two design patterns used everywhere
 
@@ -139,9 +139,12 @@ a shared **state** (question, documents, answer) passes through small **nodes** 
 New features = new nodes and edges, so the flow stays readable as it grows:
 
 ```
-v0.1:   START → retrieve → generate → END
-v0.3:   START → rewrite_question → retrieve → generate → END
-v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► generate → END
+v0.1:   START → route ─┬─► chat ─────────────────────────────► END
+                       └─► retrieve → generate ──────────────► END
+v0.3:   START → route ─┬─► chat
+                       └─► rewrite_question → retrieve → generate → END
+v0.4:   START → route ─┬─► chat
+                       ├─► retrieve → grade_documents ─┬─► generate → END
                        └─► web_search ─────────────────┘
 ```
 
