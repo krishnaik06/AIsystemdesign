@@ -10,8 +10,10 @@ DocuMind command line.
 import argparse
 import sys
 
+from langchain_core.messages import AIMessage, HumanMessage
+
 from app.config import ROOT, get_settings
-from app.graph.builder import create_rag_graph
+from app.graph.builder import create_graph
 from app.ingestion.pipeline import ingest
 from app.providers.embeddings import get_embeddings
 from app.providers.vectorstore import get_vector_store
@@ -34,18 +36,24 @@ def cmd_ingest(path: str) -> None:
     print(f"✅ Stored {count} chunks from {path}")
 
 
-def cmd_ask(question: str, graph=None) -> None:
-    graph = graph or create_rag_graph(get_settings())
-    result = graph.invoke({"question": question})
-    print(f"\n🤖 {result['answer']}\n\n📚 Sources:\n{format_sources(result['documents'])}")
+def cmd_ask(question: str, graph=None, history=None) -> str:
+    """Send one message through the graph, print the reply, and return it."""
+    graph = graph or create_graph(get_settings())
+    result = graph.invoke({"question": question, "history": history or []})
+    print(f"\n🤖 {result['answer']}")
+    if result.get("documents"):  # small talk has no sources
+        print(f"\n📚 Sources:\n{format_sources(result['documents'])}")
+    return result["answer"]
 
 
 def cmd_chat() -> None:
-    graph = create_rag_graph(get_settings())  # build once, reuse for every question
-    print("DocuMind is ready. Ask about your documents (type 'exit' to quit).")
+    graph = create_graph(get_settings())  # build once, reuse for every message
+    history = []  # the conversation so far, so the bot remembers context
+    print("DocuMind is ready. Chat, or ask about your documents (type 'exit' to quit).")
     while (question := input("\n🧑 You: ").strip()).lower() not in {"exit", "quit"}:
         if question:
-            cmd_ask(question, graph)
+            answer = cmd_ask(question, graph, history)
+            history += [HumanMessage(question), AIMessage(answer)]
 
 
 def cmd_reset() -> None:

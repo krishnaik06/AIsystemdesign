@@ -37,8 +37,9 @@ and can cite sources. Fine-tuning is for changing a model's *style or behaviour*
 | 1.5 | Why a single file breaks down | 🎓 |
 | 1.6 | LangGraph basics: state, nodes, edges | 🎓 |
 | 1.7 | Refactor: providers, ingestion, retrieval, generation, graph | 🛠️ |
-| 1.8 | The CLI and the Streamlit chat UI | 🛠️ |
-| 1.9 | Testing the whole flow offline, and CI | 🛠️ |
+| 1.8 | Routing: small talk vs document questions, and chat history | 🛠️ |
+| 1.9 | The CLI and the Streamlit chat UI | 🛠️ |
+| 1.10 | Testing the whole flow offline, and CI | 🛠️ |
 
 ---
 
@@ -114,26 +115,42 @@ LangGraph builds an app as a **graph**:
 
 | Concept | Meaning | In DocuMind |
 |---|---|---|
-| **State** | A shared dict that flows through the graph | `RAGState`: `question`, `documents`, `answer` |
+| **State** | A shared dict that flows through the graph | `ChatState`: `question`, `history`, `route`, `documents`, `answer` |
 | **Node** | A function `state → updates` | `retrieve`, `generate` |
-| **Edge** | "after this node, run that one" | `START → retrieve → generate → END` |
+| **Edge** | "after this node, run that one" | `retrieve → generate` |
+| **Conditional edge** | "after this node, a function picks the next one" | after `route`: go to `chat` **or** `retrieve` |
 
 ```mermaid
 flowchart LR
-    S((START)) --> R[retrieve<br/>question → documents] --> G[generate<br/>question + documents → answer] --> E((END))
+    S((START)) --> RT{route<br/>small talk or documents?}
+    RT -- chat --> C[chat<br/>friendly reply] --> E((END))
+    RT -- documents --> R[retrieve<br/>question → chunks] --> G[generate<br/>chunks → cited answer] --> E
 ```
 
-Why bother for two steps? Because the graph **grows**. Later sections add nodes and *conditional* edges without rewriting the existing ones:
+**Why route?** Users don't only ask questions. *"Hi!"*, *"thanks"* or *"my name is Asha"* shouldn't trigger
+a document search (which would answer *"I don't know based on the documents"*). The `route` node asks the
+LLM to label each message `chat` or `documents`. **When unsure, it picks `documents`:** an extra search is
+safer than an invented answer.
+
+**Chat history:** the UI and the CLI pass the conversation so far (`history`) into the graph. The last
+10 messages are added to every prompt, so the bot remembers your name and understands *"Can I carry
+them forward?"* after a question about leave.
+
+Why a graph for so few steps? Because it **grows**. Later sections add nodes and edges without rewriting the existing ones:
 
 ```
-v0.3:   START → rewrite_question → retrieve → generate → END
-v0.4:   START → route ─┬─► retrieve → grade_documents ─┬─► generate → END
+v0.1:   START → route ─┬─► chat ─────────────────────────────► END
+                       └─► retrieve → generate ──────────────► END
+v0.3:   START → route ─┬─► chat
+                       └─► rewrite_question → retrieve → generate → END
+v0.4:   START → route ─┬─► chat
+                       ├─► retrieve → grade_documents ─┬─► generate → END
                        └─► web_search ─────────────────┘
 ```
 
 ---
 
-## 🛠️ 1.7–1.9 What you build
+## 🛠️ 1.7–1.10 What you build
 
 ```
 app/
@@ -149,14 +166,15 @@ app/
 ├── retrieval/
 │   └── retriever.py         ← get_retriever()
 ├── generation/
-│   ├── prompts.py           ← system prompt + numbered context for citations
-│   └── generator.py         ← generate_answer() = prompt | llm | parser
+│   ├── prompts.py           ← router, chat and RAG prompts; numbered context for citations
+│   └── generator.py         ← classify_question(), chat_reply(), generate_answer()
 ├── graph/
-│   ├── state.py             ← RAGState
-│   ├── nodes.py             ← make_retrieve_node(), make_generate_node()
-│   └── builder.py           ← build_rag_graph() + create_rag_graph(settings)
+│   ├── state.py             ← ChatState
+│   ├── nodes.py             ← route, chat, retrieve, generate (+ pick_route for the branch)
+│   └── builder.py           ← build_graph() + create_graph(settings)
 └── cli.py                   ← ingest / ask / chat / reset
-ui/streamlit_app.py          ← browser chat UI: upload files, chat, see sources
+ui/streamlit_app.py          ← browser chat UI: upload files, chat, see sources and response time
+.streamlit/config.toml       ← the UI theme (dark, gold accents)
 scripts/check_setup.py       ← checks your setup
 data/sample/                 ← two fictional company documents to chat with
 tests/                       ← everything tested OFFLINE with fake models
@@ -166,12 +184,14 @@ tests/                       ← everything tested OFFLINE with fake models
 ### How a question flows through the code
 
 ```
-Streamlit chat box  or  cli.py ask "How many leave days?"
-  └─ graph.invoke({"question": ...})                     graph/builder.py
+Streamlit chat box  or  cli.py chat
+  └─ graph.invoke({"question": "How many leave days?", "history": [...]})   graph/builder.py
+       ├─ route node → classify_question(...)            graph/nodes.py → generation/generator.py
+       │     state["route"] = "documents"                 ("Hi!" would give "chat" → chat node → END)
        ├─ retrieve node → retriever.invoke(question)     graph/nodes.py → retrieval/retriever.py → Chroma
        │     state["documents"] = [4 chunks]
        └─ generate node → generate_answer(...)           graph/nodes.py → generation/generator.py
-             RAG_PROMPT + format_context(documents) → ChatOpenAI
+             RAG_PROMPT + history + format_context(documents) → ChatOpenAI
              state["answer"] = "You get 24 days of paid leave [1]."
 ```
 
@@ -184,7 +204,7 @@ Streamlit chat box  or  cli.py ask "How many leave days?"
 | **Numbered context `[1] (source: …)`** | The model can cite sources, and users can check them |
 | **"I don't know based on the documents"** | Reduces hallucination when retrieval finds nothing useful |
 | **Node factories** (`make_retrieve_node(retriever)`) | Each node gets exactly what it needs, so tests can pass in fakes |
-| **`build_rag_graph()` vs `create_rag_graph()`** | One wires *any* components (tests); the other wires the *real* ones (app) |
+| **`build_graph()` vs `create_graph()`** | One wires *any* components (tests); the other wires the *real* ones (app) |
 | **A thin UI** | Streamlit only shows things. The CLI and the UI call the same graph |
 | **Tests use fake models** | `uv run pytest` is free, fast and needs no API key, locally and in CI |
 
@@ -196,7 +216,7 @@ Streamlit chat box  or  cli.py ask "How many leave days?"
 # The one-file version
 uv run python sections/01-basic-rag/naive_rag.py
 
-# The browser UI → click "Load sample documents", then ask away
+# The browser UI → click "Process Documents" (no files selected = sample docs), then chat
 uv run streamlit run ui/streamlit_app.py
 
 # The CLI
@@ -214,14 +234,17 @@ Questions to try:
 - *Can I paste customer data into ChatGPT?* (answer in the IT policy)
 - *What's the laptop replacement policy, and who do I call if mine is stolen?* (needs **both** documents)
 - *What is the CEO's favourite colour?* (should say **I don't know**)
+- *Hi! I'm Asha.* then later *What's my name?* (small talk: no sources, but it remembers)
+- *How many annual leaves do I get?* then *Can I carry them forward?* (a follow-up that uses the history)
 
 ## ✍️ Exercises
 
 1. Upload one of your own PDFs in the UI and ask about it. Do the sources show page numbers?
-2. Click **Load sample documents** twice. Why doesn't the chunk count double? (Hint: `chunk_id()`.)
+2. Click **Process Documents** twice. Why doesn't the chunk count double? (Hint: `chunk_id()`.)
 3. Set `TOP_K=1` in `.env` and restart. Which of the questions above get worse? Why?
 4. Set `CHUNK_SIZE=200`, clear the vector store, and load again. Compare the answers. (Section 2 studies this properly.)
-5. Add a node `log_question` between `START` and `retrieve` that prints the question. Only `nodes.py` and `builder.py` should change.
+5. Add a node `log_question` between `START` and `route` that prints the question. Only `nodes.py` and `builder.py` should change.
+6. Make the router stricter: change `ROUTER_SYSTEM` in `prompts.py` so questions about *you* ("what can you do?") go to `chat`. Which test would you add?
 
 ## ⏭️ Still missing
 

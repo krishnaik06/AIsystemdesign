@@ -1,14 +1,17 @@
 """The modular RAG chatbot, tested end to end OFFLINE with fake models."""
 
+import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models import FakeListChatModel
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.vectorstores import InMemoryVectorStore
 
 from app.cli import format_sources
 from app.config import ROOT, Settings
+from app.generation.generator import HISTORY_LIMIT, classify_question, recent
 from app.generation.prompts import format_context
-from app.graph.builder import build_rag_graph
+from app.graph.builder import build_graph
 from app.graph.nodes import make_retrieve_node
 from app.ingestion.chunker import split_documents
 from app.ingestion.loaders import load_path
@@ -57,17 +60,51 @@ def test_retrieve_node_returns_top_k_documents():
     assert len(node({"question": "How many leave days?"})["documents"]) == 1
 
 
-def test_graph_end_to_end():
+def sample_retriever(top_k: int = 3):
     store = InMemoryVectorStore.from_documents(
         split_documents(load_path(SAMPLE), 800, 150), FAKE_EMBEDDINGS
     )
-    fake_llm = FakeListChatModel(responses=["You get 24 days of paid leave [1]."])
-    graph = build_rag_graph(fake_llm, get_retriever(store, top_k=3))
+    return get_retriever(store, top_k=top_k)
+
+
+def test_document_question_goes_retrieve_then_generate():
+    # The fake LLM replies in order: 1st call = the router, 2nd call = the answer.
+    fake_llm = FakeListChatModel(responses=["documents", "You get 24 days of paid leave [1]."])
+    graph = build_graph(fake_llm, sample_retriever(top_k=3))
 
     result = graph.invoke({"question": "How many days of paid leave do I get?"})
 
+    assert result["route"] == "documents"
     assert result["answer"] == "You get 24 days of paid leave [1]."
     assert len(result["documents"]) == 3
+
+
+def test_small_talk_goes_to_chat_without_documents():
+    fake_llm = FakeListChatModel(responses=["chat", "Hi Asha! How can I help?"])
+    graph = build_graph(fake_llm, sample_retriever())
+
+    history = [HumanMessage("My name is Asha."), AIMessage("Nice to meet you, Asha!")]
+    result = graph.invoke({"question": "Hello again!", "history": history})
+
+    assert result["route"] == "chat"
+    assert result["answer"] == "Hi Asha! How can I help?"
+    assert result["documents"] == []
+
+
+@pytest.mark.parametrize(
+    ("router_reply", "expected"),
+    [("chat", "chat"), ("Chat.", "chat"), ("documents", "documents"), ("not sure", "documents")],
+)
+def test_router_falls_back_to_documents_when_unsure(router_reply, expected):
+    llm = FakeListChatModel(responses=[router_reply])
+    assert classify_question(llm, "anything") == expected
+
+
+def test_history_is_trimmed_before_it_reaches_the_prompt():
+    history = [HumanMessage(str(i)) for i in range(50)]
+    assert len(recent(history)) == HISTORY_LIMIT
+    assert recent(history)[-1].content == "49"
+    assert recent(None) == []
 
 
 def test_format_sources_shows_pages_from_1():

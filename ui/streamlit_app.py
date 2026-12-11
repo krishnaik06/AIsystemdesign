@@ -1,22 +1,26 @@
 """
-DocuMind chat UI.
+DocuMind: Enterprise AI Knowledge Assistant (chat UI).
 
 Run:  uv run streamlit run ui/streamlit_app.py
 
 The UI is deliberately THIN: it only collects input and shows output.
 All the real work happens in app/ (the same code the CLI uses).
+Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
+import html
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make "app" importable when Streamlit runs this file
 
 import streamlit as st  # noqa: E402
+from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
-from app.graph.builder import build_rag_graph  # noqa: E402
+from app.graph.builder import build_graph  # noqa: E402
 from app.ingestion.loaders import SUPPORTED  # noqa: E402
 from app.ingestion.pipeline import ingest  # noqa: E402
 from app.providers.embeddings import get_embeddings  # noqa: E402
@@ -26,9 +30,27 @@ from app.retrieval.retriever import get_retriever  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 UPLOAD_DIR = ROOT / "storage" / "uploads"
+GOLD = "#D4A537"
 
-st.set_page_config(page_title="DocuMind", page_icon="📚")
+st.set_page_config(page_title="DocuMind · Knowledge Assistant", page_icon="📚", layout="wide")
 settings = get_settings()
+
+st.markdown(
+    f"""
+<style>
+  .app-title    {{ color: {GOLD}; font-size: 1.6rem; font-weight: 700; margin: 0; }}
+  .app-subtitle {{ color: #B9B6B0; margin: .25rem 0 0 0; }}
+  .user-bubble  {{ background: #33343A; border-radius: 10px; padding: .6rem .9rem;
+                   display: inline-block; }}
+  .meta         {{ color: #9E9B95; font-size: .9rem; margin-top: .4rem; }}
+  .kb-file      {{ font-size: .9rem; margin: .15rem 0; }}
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+USER_AVATAR = ":material/person:"
+BOT_AVATAR = ":material/smart_toy:"
 
 
 # ---------------------------------------------------------------
@@ -38,29 +60,63 @@ settings = get_settings()
 @st.cache_resource
 def get_components():
     vector_store = get_vector_store(settings, get_embeddings(settings))
-    graph = build_rag_graph(get_llm(settings), get_retriever(vector_store, settings.top_k))
+    graph = build_graph(get_llm(settings), get_retriever(vector_store, settings.top_k))
     return vector_store, graph
 
 
-def chunk_count(vector_store) -> int:
-    return len(vector_store.get(include=[])["ids"])
+def knowledge_base(vector_store) -> tuple[int, list[str]]:
+    """(number of chunks, sorted list of file names) currently in the vector store."""
+    metadatas = vector_store.get(include=["metadatas"])["metadatas"]
+    return len(metadatas), sorted({m.get("source", "unknown") for m in metadatas if m})
 
 
-def show_sources(documents) -> None:
-    with st.expander(f"📚 Sources ({len(documents)})"):
-        for i, doc in enumerate(documents, start=1):
-            page = doc.metadata.get("page")
-            where = f", page {page + 1}" if isinstance(page, int) else ""
-            st.markdown(f"**[{i}] {doc.metadata.get('source', 'unknown')}{where}**")
-            st.caption(doc.page_content[:400] + ("…" if len(doc.page_content) > 400 else ""))
+def to_history(messages: list[dict]) -> list:
+    """Turn the chat shown on screen into LangChain messages for the LLM."""
+    return [
+        HumanMessage(m["content"]) if m["role"] == "user" else AIMessage(m["content"])
+        for m in messages
+    ]
+
+
+def source_line(i: int, doc) -> str:
+    page = doc.metadata.get("page")
+    where = f" — Page {page + 1}" if isinstance(page, int) else ""
+    return f"[{i}] {doc.metadata.get('source', 'unknown')}{where}"
+
+
+def show_user(content: str) -> None:
+    with st.chat_message("user", avatar=USER_AVATAR):
+        # escape: the user's text is shown as text, never as HTML
+        bubble = f'<div class="user-bubble">{html.escape(content)}</div>'
+        st.markdown(bubble, unsafe_allow_html=True)
+
+
+def show_assistant(content: str, seconds: float | None, documents) -> None:
+    with st.chat_message("assistant", avatar=BOT_AVATAR):
+        st.markdown(content)
+        if seconds is not None:
+            st.markdown(f'<div class="meta">Response time: {seconds:.2f} seconds</div>',
+                        unsafe_allow_html=True)
+        if documents:  # small talk has no sources
+            with st.container(border=True):
+                st.markdown("**Retrieved Sources**")
+                st.markdown("  \n".join(source_line(i, d) for i, d in enumerate(documents, 1)))
+                with st.expander("Show retrieved text"):
+                    for i, doc in enumerate(documents, 1):
+                        st.caption(f"{source_line(i, doc)}\n\n{doc.page_content[:500]}")
 
 
 # ---------------------------------------------------------------
+# Header
+# ---------------------------------------------------------------
+st.markdown(
+    '<div class="app-title">Enterprise AI Knowledge Assistant</div>'
+    '<div class="app-subtitle">DocuMind v0.1 — Basic RAG Application</div>',
+    unsafe_allow_html=True,
+)
+st.divider()
+
 # No API key → explain how to fix it, and stop.
-# ---------------------------------------------------------------
-st.title("📚 DocuMind")
-st.caption("Ask questions about your documents. Answers cite their sources.")
-
 key = settings.openai_api_key
 if key is None or not key.get_secret_value().strip():
     st.error(
@@ -73,73 +129,89 @@ if key is None or not key.get_secret_value().strip():
 
 vector_store, graph = get_components()
 
+if "messages" not in st.session_state:
+    st.session_state.messages = []  # [{"role", "content", "seconds", "documents"}]
+
 # ---------------------------------------------------------------
-# Sidebar: documents
+# Sidebar: knowledge base
 # ---------------------------------------------------------------
 with st.sidebar:
-    st.header("📄 Documents")
-    st.metric("Chunks in the vector store", chunk_count(vector_store))
-
-    if st.button("Load sample documents", width="stretch"):
-        with st.spinner("Loading, chunking and embedding…"):
-            count = ingest(SAMPLE_DIR, vector_store, settings)
-        st.success(f"Stored {count} chunks")
-        st.rerun()
-
+    st.markdown("### Knowledge Base")
     uploads = st.file_uploader(
-        "Add your own files", type=[s.lstrip(".") for s in SUPPORTED], accept_multiple_files=True
+        "Upload documents",
+        type=[s.lstrip(".") for s in SUPPORTED],
+        accept_multiple_files=True,
+        label_visibility="collapsed",
     )
-    if uploads and st.button("Ingest uploaded files", width="stretch"):
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+    if st.button("Process Documents", type="primary", width="stretch"):
         with st.spinner("Loading, chunking and embedding…"):
-            total = 0
-            for upload in uploads:
-                path = UPLOAD_DIR / Path(upload.name).name  # keep only the file name
-                path.write_bytes(upload.getvalue())
-                total += ingest(path, vector_store, settings)
-        st.success(f"Stored {total} chunks from {len(uploads)} file(s)")
+            if uploads:
+                UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                for upload in uploads:
+                    path = UPLOAD_DIR / Path(upload.name).name  # keep only the file name
+                    path.write_bytes(upload.getvalue())
+                    ingest(path, vector_store, settings)
+            else:  # nothing uploaded → load the sample documents
+                ingest(SAMPLE_DIR, vector_store, settings)
+        st.session_state.processed = True
         st.rerun()
 
-    if st.button("🗑️ Clear the vector store", width="stretch"):
-        vector_store.reset_collection()
-        st.rerun()
+    if not uploads:
+        st.caption("No files selected? **Process Documents** loads the sample documents.")
+    if st.session_state.pop("processed", False):
+        st.success("✓ Documents processed")
 
-    st.divider()
-    st.caption(f"Model: `{settings.llm_model}` · Embeddings: `{settings.embedding_model}`")
-    st.caption(
-        f"Chunk size {settings.chunk_size} · overlap {settings.chunk_overlap}"
-        f" · top-k {settings.top_k}"
-    )
-    if st.button("New chat", width="stretch"):
+    chunks, files = knowledge_base(vector_store)
+    for name in files:
+        st.markdown(f'<div class="kb-file">📄 {html.escape(name)}</div>', unsafe_allow_html=True)
+    st.metric("Document chunks", chunks)
+
+    if st.button("Clear Conversation", width="stretch"):
         st.session_state.messages = []
         st.rerun()
+
+    with st.expander("Settings"):
+        st.caption(f"Model: `{settings.llm_model}`  \nEmbeddings: `{settings.embedding_model}`")
+        st.caption(
+            f"Chunk size {settings.chunk_size} · overlap {settings.chunk_overlap}"
+            f" · top-k {settings.top_k}"
+        )
+        if st.button("🗑️ Clear knowledge base", width="stretch"):
+            vector_store.reset_collection()
+            st.rerun()
 
 # ---------------------------------------------------------------
 # Chat
 # ---------------------------------------------------------------
-if "messages" not in st.session_state:
-    st.session_state.messages = []  # [{"role", "content", "documents"}]
-
 for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
-        if message.get("documents"):
-            show_sources(message["documents"])
+    if message["role"] == "user":
+        show_user(message["content"])
+    else:
+        show_assistant(message["content"], message.get("seconds"), message.get("documents"))
 
-if chunk_count(vector_store) == 0:
-    st.info("The vector store is empty. Click **Load sample documents** in the sidebar to start.")
-
-if question := st.chat_input("Ask about your documents…"):
-    st.session_state.messages.append({"role": "user", "content": question})
-    with st.chat_message("user"):
-        st.markdown(question)
-
-    with st.chat_message("assistant"):
-        with st.spinner("Retrieving and thinking…"):
-            result = graph.invoke({"question": question})  # START → retrieve → generate → END
-        st.markdown(result["answer"])
-        show_sources(result["documents"])
-
-    st.session_state.messages.append(
-        {"role": "assistant", "content": result["answer"], "documents": result["documents"]}
+if chunks == 0 and not st.session_state.messages:
+    st.info(
+        "No documents processed yet. You can still chat, but to ask about documents "
+        "click **Process Documents** in the sidebar."
     )
+
+if question := st.chat_input("Ask a question about your documents..."):
+    history = to_history(st.session_state.messages)  # the conversation BEFORE this message
+    st.session_state.messages.append({"role": "user", "content": question})
+    show_user(question)
+
+    with st.spinner("Thinking…"):
+        start = time.perf_counter()
+        # START → route → chat  OR  START → route → retrieve → generate
+        result = graph.invoke({"question": question, "history": history})
+        seconds = time.perf_counter() - start
+
+    reply = {
+        "role": "assistant",
+        "content": result["answer"],
+        "seconds": seconds,
+        "documents": result.get("documents"),
+    }
+    st.session_state.messages.append(reply)
+    show_assistant(reply["content"], reply["seconds"], reply["documents"])

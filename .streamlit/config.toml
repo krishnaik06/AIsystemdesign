@@ -1,0 +1,16 @@
+# Look and feel of the Streamlit UI (dark theme with gold accents).
+# Streamlit reads this file when you run it from the project folder.
+
+[theme]
+base = "dark"
+primaryColor = "#C99A2E"              # gold: primary buttons, highlights
+backgroundColor = "#1E1F23"           # main area
+secondaryBackgroundColor = "#2A2B30"  # inputs, boxes
+textColor = "#E6E4E0"
+font = "sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#25262B"
+
+[browser]
+gatherUsageStats = false

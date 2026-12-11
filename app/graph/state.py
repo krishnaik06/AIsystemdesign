@@ -1,14 +1,17 @@
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
+from langchain_core.messages import BaseMessage
 
 
-class RAGState(TypedDict, total=False):
+class ChatState(TypedDict, total=False):
     """The shared "notebook" every node reads from and writes to.
 
     A node returns only the keys it changes, and LangGraph merges them in.
     """
 
-    question: str  # filled by the caller
-    documents: list[Document]  # filled by the "retrieve" node
-    answer: str  # filled by the "generate" node
+    question: str  # filled by the caller: the user's latest message
+    history: list[BaseMessage]  # filled by the caller: earlier turns of the conversation
+    route: Literal["documents", "chat"]  # filled by the "route" node
+    documents: list[Document]  # filled by the "retrieve" node (empty for small talk)
+    answer: str  # filled by the "chat" or "generate" node
