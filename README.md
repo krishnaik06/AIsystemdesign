@@ -78,6 +78,7 @@ git diff 03-vector-databases 04-advanced-retrieval -- app/
 | Which branch am I on? | `git branch --show-current` |
 | Get the latest version of a section | `git checkout 04-advanced-retrieval && git pull` |
 | `git checkout` says *"pathspec '04-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
+| Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
 | Try your own changes without touching the course branch | `git checkout -b my-03 03-vector-databases` |
 | Back to the course overview | `git checkout main` |
