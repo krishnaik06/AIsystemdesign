@@ -8,6 +8,7 @@ All the real work happens in app/ (the same code the CLI uses).
 Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
+import base64
 import html
 import sys
 import time
@@ -31,14 +32,19 @@ from ui.architecture import render as render_architecture  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 UPLOAD_DIR = ROOT / "storage" / "uploads"
+LOGO = ROOT / "ui" / "assets" / "logo.png"
 GOLD = "#D4A537"
 
-st.set_page_config(page_title="DocuMind · Knowledge Assistant", page_icon="📚", layout="wide")
+st.set_page_config(page_title="DocuMind · Knowledge Assistant", page_icon=str(LOGO), layout="wide")
+st.logo(str(LOGO), size="large")  # top of the sidebar
+LOGO_B64 = base64.b64encode(LOGO.read_bytes()).decode()  # for the logo next to the title
 settings = get_settings()
 
 st.markdown(
     f"""
 <style>
+  .app-header   {{ display: flex; align-items: center; gap: 1rem; }}
+  .app-logo     {{ height: 3.6rem; }}
   .app-title    {{ color: {GOLD}; font-size: 1.6rem; font-weight: 700; margin: 0; }}
   .app-subtitle {{ color: #B9B6B0; margin: .25rem 0 0 0; }}
   .user-bubble  {{ background: #33343A; border-radius: 10px; padding: .6rem .9rem;
@@ -111,8 +117,9 @@ def show_assistant(content: str, seconds: float | None, documents) -> None:
 # Header
 # ---------------------------------------------------------------
 st.markdown(
-    '<div class="app-title">Enterprise AI Knowledge Assistant</div>'
-    '<div class="app-subtitle">DocuMind v0.1 — Basic RAG Application</div>',
+    f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
+    'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
+    '<div class="app-subtitle">DocuMind v0.1 — Basic RAG Application</div></div></div>',
     unsafe_allow_html=True,
 )
 st.divider()
