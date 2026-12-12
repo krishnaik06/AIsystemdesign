@@ -30,22 +30,52 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 4 | `04-advanced-retrieval` *(coming)* | Hybrid search, reranking, query transformations | Why pure vector search misses things |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
 
-**To follow along:**
+### Getting the code
 
 ```bash
 git clone https://github.com/krishnaik06/AIsystemdesign.git
 cd AIsystemdesign
-git checkout 01-basic-rag && uv sync      # start here
-# read sections/01-basic-rag/README.md, run the code, do the exercises
-git checkout 02-ingestion && uv sync      # move on when ready
+git branch -r                       # list every section branch on GitHub
+git checkout 01-basic-rag           # main has only the guide; the code starts here
+cp .env.example .env                # once: add your OPENAI_API_KEY (.env is never committed,
+                                    #       so it stays in place when you switch branches)
 ```
+
+### Moving from section to section
+
+Check out each branch in order. After **every** checkout, run `uv sync`: each section can add packages.
+
+| Section | Checkout | Then | Read |
+|---|---|---|---|
+| 1 · Basic RAG | `git checkout 01-basic-rag` | `uv sync` · `uv run python -m app.cli ingest` | [sections/01-basic-rag/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/01-basic-rag/sections/01-basic-rag/README.md) |
+| 2 · Ingestion | `git checkout 02-ingestion` | `uv sync` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` | [sections/02-ingestion/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/02-ingestion/sections/02-ingestion/README.md) |
+| 3 · Vector DBs | `git checkout 03-vector-databases` | `uv sync` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` | [sections/03-vector-databases/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/03-vector-databases/sections/03-vector-databases/README.md) |
+
+**Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
+chunks stored by the previous section don't match the new ones. `reset` empties the vector store
+first, so old and new chunks don't sit side by side.
+
+In each section: read its `README.md`, run the code, do the exercises, then check out the next branch.
+
+### See what each section changed
 
 **The difference between two branches is the lesson:**
 
 ```bash
-git diff 01-basic-rag 02-ingestion --stat     # which files changed
-git diff 01-basic-rag 02-ingestion -- app/    # the code changes
+git diff 01-basic-rag 02-ingestion --stat                # which files changed
+git diff 01-basic-rag 02-ingestion -- app/               # the code changes
+git diff 02-ingestion 03-vector-databases -- app/        # the next step
 ```
+
+### Tips
+
+| Situation | Command |
+|---|---|
+| Which branch am I on? | `git branch --show-current` |
+| Get the latest version of a section | `git checkout 03-vector-databases && git pull` |
+| `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
+| Try your own changes without touching the course branch | `git checkout -b my-03 03-vector-databases` |
+| Back to the course overview | `git checkout main` |
 
 ---
 
