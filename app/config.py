@@ -10,6 +10,7 @@ No other module reads os.environ directly. They all do:
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -35,9 +36,13 @@ class Settings(BaseSettings):
     chroma_path: str = "storage/chroma"  # relative to the project folder
     collection_name: str = "documind"
 
-    # ---- RAG ----
+    # ---- Ingestion ----
+    # How documents are cut into chunks: "fixed", "recursive" or "markdown" (by section).
+    chunk_strategy: Literal["fixed", "recursive", "markdown"] = "markdown"
     chunk_size: int = 800  # max characters per chunk
     chunk_overlap: int = 150  # characters shared by neighbouring chunks
+
+    # ---- Retrieval ----
     top_k: int = 4  # chunks retrieved per question
 
 

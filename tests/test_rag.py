@@ -26,8 +26,11 @@ FAKE_EMBEDDINGS = DeterministicFakeEmbedding(size=32)
 def test_loader_reads_every_sample_file():
     docs = load_path(SAMPLE)
     assert {d.metadata["source"] for d in docs} == {
+        "northwind_benefits_faq.html",
         "northwind_employee_handbook.md",
         "northwind_it_security_policy.md",
+        "northwind_offices.csv",
+        "northwind_travel_expense_policy.docx",
     }
 
 
@@ -109,4 +112,4 @@ def test_history_is_trimmed_before_it_reaches_the_prompt():
 
 def test_format_sources_shows_pages_from_1():
     docs = [Document("x", metadata={"source": "a.pdf", "page": 0}), Document("y")]
-    assert format_sources(docs) == "  [1] a.pdf (page 1)\n  [2] unknown"
+    assert format_sources(docs) == "  [1] a.pdf — Page 1\n  [2] unknown"

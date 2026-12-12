@@ -3,6 +3,8 @@
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
+from app.ingestion.metadata import source_label
+
 # ---------------------------------------------------------------
 # 1. Router: is this message small talk, or a question for the documents?
 # ---------------------------------------------------------------
@@ -64,8 +66,8 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
 
 
 def format_context(documents: list[Document]) -> str:
-    """Number each chunk so the model can cite it: [1] (source: handbook.md) ..."""
+    """Number each chunk so the model can cite it: [1] (source: handbook.md — Leave) ..."""
     return "\n\n".join(
-        f"[{i}] (source: {doc.metadata.get('source', 'unknown')})\n{doc.page_content}"
+        f"[{i}] (source: {source_label(doc.metadata)})\n{doc.page_content}"
         for i, doc in enumerate(documents, start=1)
     )

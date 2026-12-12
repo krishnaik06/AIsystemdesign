@@ -2,6 +2,7 @@
 DocuMind command line.
 
     uv run python -m app.cli ingest [PATH]    load documents (default: data/sample)
+    uv run python -m app.cli inspect [PATH]   show the chunks, without storing them
     uv run python -m app.cli ask "QUESTION"   ask one question
     uv run python -m app.cli chat             interactive chat
     uv run python -m app.cli reset            delete everything in the vector store
@@ -14,26 +15,35 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import ROOT, get_settings
 from app.graph.builder import create_graph
-from app.ingestion.pipeline import ingest
+from app.ingestion.metadata import source_label
+from app.ingestion.pipeline import chunk_path, ingest
 from app.providers.embeddings import get_embeddings
 from app.providers.vectorstore import get_vector_store
 
 
 def format_sources(documents) -> str:
-    """One line per retrieved chunk: [1] handbook.md (page 3)."""
-    lines = []
-    for i, doc in enumerate(documents, start=1):
-        page = doc.metadata.get("page")
-        where = f" (page {page + 1})" if isinstance(page, int) else ""
-        lines.append(f"  [{i}] {doc.metadata.get('source', 'unknown')}{where}")
-    return "\n".join(lines)
+    """One line per retrieved chunk: [1] handbook.md — Leave > Annual leave."""
+    return "\n".join(
+        f"  [{i}] {source_label(doc.metadata)}" for i, doc in enumerate(documents, start=1)
+    )
 
 
 def cmd_ingest(path: str) -> None:
     settings = get_settings()
     vector_store = get_vector_store(settings, get_embeddings(settings))
     count = ingest(path, vector_store, settings)
-    print(f"✅ Stored {count} chunks from {path}")
+    print(f"✅ Stored {count} chunks from {path} (strategy: {settings.chunk_strategy})")
+
+
+def cmd_inspect(path: str, limit: int = 5) -> None:
+    """Show how files are chunked, WITHOUT embedding anything (free, no API key)."""
+    settings = get_settings()
+    chunks = chunk_path(path, settings)
+    print(f"{len(chunks)} chunks · strategy {settings.chunk_strategy} · size {settings.chunk_size}"
+          f" · overlap {settings.chunk_overlap}\n")
+    for chunk in chunks[:limit]:
+        print(f"── {source_label(chunk.metadata)}  ({len(chunk.page_content)} chars)")
+        print(chunk.page_content[:300].strip(), "\n")
 
 
 def cmd_ask(question: str, graph=None, history=None) -> str:
@@ -69,6 +79,9 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     ingest_parser = commands.add_parser("ingest", help="load documents into the vector store")
     ingest_parser.add_argument("path", nargs="?", default=str(ROOT / "data" / "sample"))
+    inspect_parser = commands.add_parser("inspect", help="show the chunks, without storing")
+    inspect_parser.add_argument("path", nargs="?", default=str(ROOT / "data" / "sample"))
+    inspect_parser.add_argument("-n", "--limit", type=int, default=5, help="chunks to print")
     ask_parser = commands.add_parser("ask", help="ask one question")
     ask_parser.add_argument("question")
     commands.add_parser("chat", help="interactive chat")
@@ -77,6 +90,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "ingest":
         cmd_ingest(args.path)
+    elif args.command == "inspect":
+        cmd_inspect(args.path, args.limit)
     elif args.command == "ask":
         cmd_ask(args.question)
     elif args.command == "chat":

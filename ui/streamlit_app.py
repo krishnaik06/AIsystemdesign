@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.graph.builder import build_graph  # noqa: E402
 from app.ingestion.loaders import SUPPORTED  # noqa: E402
+from app.ingestion.metadata import source_label  # noqa: E402
 from app.ingestion.pipeline import ingest  # noqa: E402
 from app.providers.embeddings import get_embeddings  # noqa: E402
 from app.providers.llm import get_llm  # noqa: E402
@@ -79,9 +80,7 @@ def to_history(messages: list[dict]) -> list:
 
 
 def source_line(i: int, doc) -> str:
-    page = doc.metadata.get("page")
-    where = f" — Page {page + 1}" if isinstance(page, int) else ""
-    return f"[{i}] {doc.metadata.get('source', 'unknown')}{where}"
+    return f"[{i}] {source_label(doc.metadata)}"
 
 
 def show_user(content: str) -> None:
@@ -111,7 +110,7 @@ def show_assistant(content: str, seconds: float | None, documents) -> None:
 # ---------------------------------------------------------------
 st.markdown(
     '<div class="app-title">Enterprise AI Knowledge Assistant</div>'
-    '<div class="app-subtitle">DocuMind v0.1 — Basic RAG Application</div>',
+    '<div class="app-subtitle">DocuMind v0.1 · Section 2 — Ingestion Pipeline</div>',
     unsafe_allow_html=True,
 )
 st.divider()
@@ -174,8 +173,8 @@ with st.sidebar:
     with st.expander("Settings"):
         st.caption(f"Model: `{settings.llm_model}`  \nEmbeddings: `{settings.embedding_model}`")
         st.caption(
-            f"Chunk size {settings.chunk_size} · overlap {settings.chunk_overlap}"
-            f" · top-k {settings.top_k}"
+            f"Chunking: `{settings.chunk_strategy}` · size {settings.chunk_size}"
+            f" · overlap {settings.chunk_overlap} · top-k {settings.top_k}"
         )
         if st.button("🗑️ Clear knowledge base", width="stretch"):
             vector_store.reset_collection()
