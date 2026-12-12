@@ -13,5 +13,5 @@ class ChatState(TypedDict, total=False):
     question: str  # filled by the caller: the user's latest message
     history: list[BaseMessage]  # filled by the caller: earlier turns of the conversation
     route: Literal["documents", "chat"]  # filled by the "route" node
-    documents: list[Document]  # filled by the "retrieve" node (empty for small talk)
+    documents: list[Document]  # filled by the "retrieve" node (empty for chat)
     answer: str  # filled by the "chat" or "generate" node

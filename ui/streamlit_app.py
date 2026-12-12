@@ -97,7 +97,7 @@ def show_assistant(content: str, seconds: float | None, documents) -> None:
         if seconds is not None:
             st.markdown(f'<div class="meta">Response time: {seconds:.2f} seconds</div>',
                         unsafe_allow_html=True)
-        if documents:  # small talk has no sources
+        if documents:  # chat and general answers have no sources
             with st.container(border=True):
                 st.markdown("**Retrieved Sources**")
                 st.markdown("  \n".join(source_line(i, d) for i, d in enumerate(documents, 1)))
@@ -192,11 +192,12 @@ for message in st.session_state.messages:
 
 if chunks == 0 and not st.session_state.messages:
     st.info(
-        "No documents processed yet. You can still chat, but to ask about documents "
+        "No documents processed yet. You can still chat and ask general questions, "
+        "but to ask about your documents "
         "click **Process Documents** in the sidebar."
     )
 
-if question := st.chat_input("Ask a question about your documents..."):
+if question := st.chat_input("Ask anything, or ask about your documents..."):
     history = to_history(st.session_state.messages)  # the conversation BEFORE this message
     st.session_state.messages.append({"role": "user", "content": question})
     show_user(question)

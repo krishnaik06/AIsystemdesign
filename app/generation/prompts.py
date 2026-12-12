@@ -4,16 +4,20 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 # ---------------------------------------------------------------
-# 1. Router: is this message small talk, or a question for the documents?
+# 1. Router: does this message need the company documents, or not?
 # ---------------------------------------------------------------
 ROUTER_SYSTEM = """You decide how a chatbot for company documents should handle the user's
 latest message. Reply with exactly ONE word:
 
 documents: the user wants information that could be in company documents
-           (policies, rules, benefits, procedures, IT, HR, facts about the company),
-           including follow-up questions about such information.
+           (policies, rules, benefits, procedures, IT, HR, offices, people, facts about
+           the company), including follow-up questions about such information.
+           If the answer could depend on THIS company's own rules ("How many leave days
+           do I get?"), choose documents.
 chat:      greetings, thanks, small talk, questions about you or the conversation itself,
-           or anything that needs no company documents."""
+           and GENERAL questions that any knowledgeable assistant can answer without
+           company documents (programming, science, maths, definitions, writing help,
+           explaining a concept)."""
 
 ROUTER_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -24,14 +28,17 @@ ROUTER_PROMPT = ChatPromptTemplate.from_messages(
 )
 
 # ---------------------------------------------------------------
-# 2. Chat: friendly conversation, no company facts
+# 2. Chat: conversation and general questions, no company facts
 # ---------------------------------------------------------------
-CHAT_SYSTEM = """You are DocuMind, a friendly assistant that helps employees with questions
-about their company's documents.
+CHAT_SYSTEM = """You are DocuMind, a friendly and knowledgeable assistant for employees.
+You can chat, and you can answer general questions (programming, science, maths, writing,
+definitions, explaining concepts) from your own knowledge.
 
 - Chat naturally and warmly, and remember what the user told you in this conversation.
-- Never invent facts about the company, its policies or its people. For those, invite the
-  user to ask a specific question so you can look it up in the documents.
+- Answer general questions helpfully and accurately. If you are not sure, say so.
+- Never invent facts about the company, its policies or its people: those come only from
+  the company documents. For such questions, invite the user to ask them directly so you
+  can look them up in the documents.
 - Be concise."""
 
 CHAT_PROMPT = ChatPromptTemplate.from_messages(

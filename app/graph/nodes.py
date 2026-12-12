@@ -15,7 +15,7 @@ from app.graph.state import ChatState
 
 def make_route_node(llm: BaseChatModel):
     def route(state: ChatState) -> dict:
-        """Decide: small talk ("chat") or a question for the documents ("documents")?"""
+        """Decide: answer directly ("chat") or search the documents ("documents")?"""
         return {"route": classify_question(llm, state["question"], state.get("history"))}
 
     return route

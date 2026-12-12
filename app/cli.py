@@ -41,7 +41,7 @@ def cmd_ask(question: str, graph=None, history=None) -> str:
     graph = graph or create_graph(get_settings())
     result = graph.invoke({"question": question, "history": history or []})
     print(f"\n🤖 {result['answer']}")
-    if result.get("documents"):  # small talk has no sources
+    if result.get("documents"):  # chat and general answers have no sources
         print(f"\n📚 Sources:\n{format_sources(result['documents'])}")
     return result["answer"]
 
