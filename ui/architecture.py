@@ -21,19 +21,19 @@ PREVIOUS = "02-ingestion"  # the branch before this one (None: this is the first
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf .docx .html .csv", False),
-    ("Loaders", "LOADERS registry · clean text", False),
-    ("Chunker", "fixed · recursive · markdown", False),
-    ("Metadata", "page · row · section · ingested_at", False),
-    ("Embeddings", "providers/embeddings.py", False),
-    ("Vector store", "Chroma or Qdrant · UUID ids", True),
+    ("Files", ".md .txt .pdf\n.docx .html .csv", False),
+    ("Loaders", "LOADERS registry\n+ clean text", False),
+    ("Chunker", "fixed · recursive\n· markdown", False),
+    ("Metadata", "page · row · section\ningested_at", False),
+    ("Embeddings", "providers/\nembeddings.py", False),
+    ("Vector store", "Chroma or Qdrant\nUUID ids", True),
 ]
 QUERY = [
-    ("Question", "+ \"Search only in\" filter", True),
+    ("Question", "+ \"Search only in\"\nfilter", True),
     ("LangGraph", "graph/builder.py", False),
-    ("Retriever", "top-k + metadata filters", True),
+    ("Retriever", "top-k\n+ metadata filters", True),
     ("Generator", "prompt + ChatOpenAI", False),
-    ("Answer", "cites file · page · row · section", False),
+    ("Answer", "cites file · page\n· row · section", False),
 ]
 
 MODULES = [
@@ -76,6 +76,7 @@ The ingestion side and the LangGraph graph are unchanged.
 # ---------------------------------------------------------------
 def node(name: str, label: str, sub: str, highlight: bool) -> str:
     fill, border, color = ("#3A3220", GOLD, GOLD) if highlight else (PANEL, EDGE, TEXT)
+    sub = sub.replace("\n", "<BR/>")  # "\n" in a subtitle = a second line
     html = (f'<<B>{label}</B><BR/><FONT POINT-SIZE="10" COLOR="{MUTED}">{sub}</FONT>>')
     return (f'{name} [label={html}, shape=box, style="rounded,filled", fillcolor="{fill}", '
             f'color="{border}", fontcolor="{color}", fontname="Helvetica", margin="0.2,0.1"];')
