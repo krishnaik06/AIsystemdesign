@@ -195,6 +195,7 @@ app/
 ├── generation/prompts.py    ← context labels show the section
 └── cli.py                   ← + `inspect`; sources show the section
 ui/streamlit_app.py          ← uploads DOCX/HTML/CSV; sources show the section
+ui/architecture.py           ← the "🏗️ Architecture" view, updated for Section 2
 scripts/compare_chunking.py  ← NEW: the chunking experiment
 data/sample/                 ← + travel policy (.docx), benefits FAQ (.html), offices (.csv)
 data/eval/                   ← NEW: questions for the experiment
@@ -219,6 +220,7 @@ uv run python scripts/compare_chunking.py
 uv run python -m app.cli reset
 uv run python -m app.cli ingest
 uv run streamlit run ui/streamlit_app.py
+#   → "🏗️ Architecture" at the top shows what changed from Section 1
 
 uv run pytest -q
 ```

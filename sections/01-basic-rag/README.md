@@ -182,6 +182,7 @@ app/
 │   └── builder.py           ← build_graph() + create_graph(settings)
 └── cli.py                   ← ingest / ask / chat / reset
 ui/streamlit_app.py          ← browser chat UI: upload files, chat, see sources and response time
+ui/architecture.py           ← the "🏗️ Architecture" view: diagrams, settings, what changed
 .streamlit/config.toml       ← the UI theme (dark, gold accents)
 scripts/check_setup.py       ← checks your setup
 data/sample/                 ← two fictional company documents to chat with
@@ -226,6 +227,7 @@ uv run python sections/01-basic-rag/naive_rag.py
 
 # The browser UI → click "Process Documents" (no files selected = sample docs), then chat
 uv run streamlit run ui/streamlit_app.py
+#   → switch to "🏗️ Architecture" at the top to see how this section is built
 
 # The CLI
 uv run python -m app.cli ingest                      # loads data/sample
