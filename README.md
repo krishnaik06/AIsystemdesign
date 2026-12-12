@@ -16,9 +16,9 @@ The course is **one project that grows branch by branch**. We build a **working 
 then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► ...
-         working chatbot    better documents    a production vector DB   finding the right chunks
-         (v0.1)
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ──► ...
+         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers
+         (v0.1)                                                                                      (v0.2)
 ```
 
 | # | Branch | What it adds | You learn |
@@ -28,8 +28,9 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 2 | `02-ingestion` | DOCX, HTML and CSV loaders, 3 chunking strategies (fixed, recursive, structure-aware), section-aware citations, a chunking experiment | Why parsing and chunking decide answer quality; metadata design |
 | 3 | `03-vector-databases` | Qdrant next to Chroma (switch with `VECTOR_STORE`), metadata filtering in the UI and CLI, an ANN recall-vs-speed demo, Docker for a Qdrant server | How ANN search works (IVF, HNSW), choosing a vector DB, filters vs collections |
 | 4 | `04-advanced-retrieval` | Hybrid search (BM25 + vectors, RRF), reranking (LLM or local cross-encoder), query transformations (rewrite, multi-query, HyDE, decompose), parent-document and contextual retrieval, a retrieval experiment | Why pure vector search misses things; two-stage retrieval; measuring retrieval |
-| 5 | `05-generation` *(coming)* | Versioned prompts, structured cited answers, streaming | Prompt engineering for RAG |
-| … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
+| 5 | `05-generation` | Prompts as versioned files, structured answers (Pydantic) with checked citations, "I don't know" when the context is weak, streaming in the CLI and UI, a prompt experiment. Tag `v0.2` | Prompt anatomy for RAG; structured output; streaming |
+| 6 | `06-api` *(coming)* | FastAPI: streaming `POST /chat`, document upload, health check | Designing an API for AI apps |
+| … | *more coming* | See [syllabus.md](syllabus.md) | v0.3 … v1.0 |
 
 ### Getting the code
 
@@ -52,11 +53,15 @@ Check out each branch in order. After **every** checkout, run `uv sync`: each se
 | 2 · Ingestion | `git checkout 02-ingestion` | `uv sync` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` | [sections/02-ingestion/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/02-ingestion/sections/02-ingestion/README.md) |
 | 3 · Vector DBs | `git checkout 03-vector-databases` | `uv sync` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` | [sections/03-vector-databases/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/03-vector-databases/sections/03-vector-databases/README.md) |
 | 4 · Retrieval | `git checkout 04-advanced-retrieval` | `uv sync` · copy the new **Retrieval** block from `.env.example` into `.env` | [sections/04-advanced-retrieval/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/04-advanced-retrieval/sections/04-advanced-retrieval/README.md) |
+| 5 · Generation | `git checkout 05-generation` | `uv sync` · copy the new **Generation** block from `.env.example` into `.env` | [sections/05-generation/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/05-generation/sections/05-generation/README.md) |
 
 **Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
 chunks stored by the previous section don't match the new ones. `reset` empties the vector store
-first, so old and new chunks don't sit side by side. (Section 4 keeps the same chunks, so no reset
-is needed, unless you switch on `CONTEXTUAL_CHUNKS`.)
+first, so old and new chunks don't sit side by side. (Sections 4 and 5 keep the same chunks, so no
+reset is needed, unless you switch on `CONTEXTUAL_CHUNKS`.)
+
+**Releases** are tags: `git checkout v0.2` gives you the app exactly as it was at the end of
+Section 5.
 
 In each section: read its `README.md`, run the code, do the exercises, then check out the next branch.
 
@@ -69,6 +74,7 @@ git diff 01-basic-rag 02-ingestion --stat                # which files changed
 git diff 01-basic-rag 02-ingestion -- app/               # the code changes
 git diff 02-ingestion 03-vector-databases -- app/        # the next step
 git diff 03-vector-databases 04-advanced-retrieval -- app/
+git diff 04-advanced-retrieval 05-generation -- app/ prompts/
 ```
 
 ### Tips
@@ -76,8 +82,8 @@ git diff 03-vector-databases 04-advanced-retrieval -- app/
 | Situation | Command |
 |---|---|
 | Which branch am I on? | `git branch --show-current` |
-| Get the latest version of a section | `git checkout 04-advanced-retrieval && git pull` |
-| `git checkout` says *"pathspec '04-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
+| Get the latest version of a section | `git checkout 05-generation && git pull` |
+| `git checkout` says *"pathspec '05-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
 | Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
 | Try your own changes without touching the course branch | `git checkout -b my-03 03-vector-databases` |
@@ -95,8 +101,10 @@ git diff 03-vector-databases 04-advanced-retrieval -- app/
 │   ├── 01-basic-rag/
 │   ├── 02-ingestion/
 │   ├── 03-vector-databases/
-│   └── 04-advanced-retrieval/
+│   ├── 04-advanced-retrieval/
+│   └── 05-generation/
 ├── app/                 ← the DocuMind application (grows every section)
+├── prompts/             ← every prompt as a versioned YAML file (from 05)
 ├── ui/                  ← the Streamlit chat app
 ├── tests/               ← automated tests (run offline with fake models, no API key)
 ├── scripts/             ← helper scripts (e.g. check your setup)
@@ -165,7 +173,7 @@ flowchart LR
 | Embed | `app/providers/embeddings.py` | `OpenAIEmbeddings`: turn text into vectors |
 | Store | `app/providers/vectorstore.py` | `Chroma` or `Qdrant`: save vectors and search them |
 | Retrieve | `app/retrieval/` | Find the right chunks: vector or hybrid (BM25) search, then rerank (from 04) |
-| Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer |
+| Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer (from 05: versioned prompt files → a structured answer with checked citations, streamed) |
 | Orchestrate | `app/graph/` | A LangGraph graph: `route` → small talk and general questions (`chat`) or `retrieve → generate` (from 04: `transform → retrieve → rerank → generate`) |
 
 ### The two design patterns used everywhere
