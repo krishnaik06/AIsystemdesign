@@ -99,7 +99,7 @@ v0.4:   START → route ─┬─► chat
 - 🛠️ `naive_rag.py` (about 60 lines of LangChain): the whole pipeline in one file.
 - 🎓 Why a single file breaks down, and LangGraph basics: state, nodes, edges.
 - 🛠️ **Refactor into modules**: `providers/`, `ingestion/`, `retrieval/`, `generation/`, and the RAG flow as a LangGraph graph in `graph/`.
-- 🛠️ Routing with a conditional edge: small talk goes to a `chat` node, questions go to `retrieve → generate`. Chat history in every prompt.
+- 🛠️ Routing with a conditional edge: small talk and general questions go to a `chat` node, questions about the company go to `retrieve → generate`. Chat history in every prompt.
 - 🛠️ A CLI (`ingest` / `ask` / `chat`) and a **Streamlit chat UI**: knowledge-base sidebar, cited sources, response time.
 - 🛠️ Offline tests with fake models, plus CI on every push.
 - 🏷️ Tag `v0.1`: a working RAG chatbot you can see in the browser.

@@ -24,7 +24,7 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | # | Branch | What it adds | You learn |
 |---|---|---|---|
 | – | `main` | Syllabus and this guide | How the course is organized |
-| 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow that also handles small talk, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/(conditional) edges |
+| 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow that also handles small talk and general questions, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/(conditional) edges |
 | 2 | `02-ingestion` | DOCX, HTML and CSV loaders, 3 chunking strategies (fixed, recursive, structure-aware), section-aware citations, a chunking experiment | Why parsing and chunking decide answer quality; metadata design |
 | 3 | `03-vector-databases` *(coming)* | A production vector DB and metadata filtering | ANN search, choosing a vector DB |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
@@ -127,7 +127,7 @@ flowchart LR
 | Store | `app/providers/vectorstore.py` | `Chroma`: save vectors and search them |
 | Retrieve | `app/retrieval/retriever.py` | Find the chunks most similar to the question |
 | Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer |
-| Orchestrate | `app/graph/` | A LangGraph graph: `route` → small talk (`chat`) or `retrieve → generate` |
+| Orchestrate | `app/graph/` | A LangGraph graph: `route` → small talk and general questions (`chat`) or `retrieve → generate` |
 
 ### The two design patterns used everywhere
 
