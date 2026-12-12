@@ -27,6 +27,7 @@ from app.providers.embeddings import get_embeddings  # noqa: E402
 from app.providers.llm import get_llm  # noqa: E402
 from app.providers.vectorstore import get_vector_store  # noqa: E402
 from app.retrieval.retriever import get_retriever  # noqa: E402
+from ui.architecture import render as render_architecture  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 UPLOAD_DIR = ROOT / "storage" / "uploads"
@@ -182,8 +183,14 @@ with st.sidebar:
             st.rerun()
 
 # ---------------------------------------------------------------
-# Chat
+# Chat, or the Architecture view
 # ---------------------------------------------------------------
+view = st.radio("View", ["💬 Chat", "🏗️ Architecture"], horizontal=True,
+                label_visibility="collapsed")
+if view == "🏗️ Architecture":
+    render_architecture(settings, graph)  # how the app is built (ui/architecture.py)
+    st.stop()  # don't show the chat below
+
 for message in st.session_state.messages:
     if message["role"] == "user":
         show_user(message["content"])

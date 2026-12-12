@@ -65,3 +65,15 @@ def test_small_talk_round_trip(offline_app):
     assert "Hello! How can I help you today?" in page  # the bot's reply
     assert "Response time:" in page
     assert "Retrieved Sources" not in page  # small talk has no sources
+
+
+def test_architecture_view_shows_the_design_and_whats_new(offline_app):
+    at = offline_app.run()
+    at.radio[0].set_value("🏗️ Architecture").run()
+
+    assert not at.exception
+    page = " ".join(m.value for m in at.markdown)
+    assert "What's different from the previous branch" in page
+    charts = at.get("graphviz_chart")
+    assert len(charts) == 3  # ingestion flow, question flow, the live LangGraph graph
+    assert not at.chat_input  # the chat is hidden in this view
