@@ -21,7 +21,7 @@ def recent(history: list[BaseMessage] | None) -> list[BaseMessage]:
 def classify_question(
     llm: BaseChatModel, question: str, history: list[BaseMessage] | None = None
 ) -> Route:
-    """Ask the LLM: should this message go to the documents, or is it just chat?"""
+    """Ask the LLM: does this message need the documents, or can it be answered directly?"""
     chain = ROUTER_PROMPT | llm | StrOutputParser()
     reply = chain.invoke({"question": question, "history": recent(history)})
     # When unsure, search the documents: an extra search is safer than a made-up answer.
@@ -29,7 +29,7 @@ def classify_question(
 
 
 def chat_reply(llm: BaseChatModel, question: str, history: list[BaseMessage] | None = None) -> str:
-    """A normal conversational reply (greetings, thanks, small talk)."""
+    """A direct reply without documents: small talk and general-knowledge questions."""
     chain = CHAT_PROMPT | llm | StrOutputParser()
     return chain.invoke({"question": question, "history": recent(history)})
 

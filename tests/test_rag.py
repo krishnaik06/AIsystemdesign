@@ -94,6 +94,26 @@ def test_small_talk_goes_to_chat_without_documents():
     assert result["documents"] == []
 
 
+def test_general_question_is_answered_directly_without_documents():
+    answer = "Machine learning lets computers learn patterns from data instead of fixed rules."
+    fake_llm = FakeListChatModel(responses=["chat", answer])
+    graph = build_graph(fake_llm, sample_retriever())
+
+    result = graph.invoke({"question": "What is machine learning?"})
+
+    assert result["route"] == "chat"
+    assert result["answer"] == answer
+    assert result["documents"] == []  # no search, no sources
+
+
+def test_prompts_separate_general_questions_from_company_facts():
+    from app.generation.prompts import CHAT_SYSTEM, ROUTER_SYSTEM
+
+    assert "GENERAL questions" in ROUTER_SYSTEM  # the router sends them to chat
+    assert "general questions" in CHAT_SYSTEM  # the chat node may answer them
+    assert "Never invent facts about the company" in CHAT_SYSTEM  # but not company facts
+
+
 @pytest.mark.parametrize(
     ("router_reply", "expected"),
     [("chat", "chat"), ("Chat.", "chat"), ("documents", "documents"), ("not sure", "documents")],

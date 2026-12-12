@@ -37,7 +37,7 @@ and can cite sources. Fine-tuning is for changing a model's *style or behaviour*
 | 1.5 | Why a single file breaks down | 🎓 |
 | 1.6 | LangGraph basics: state, nodes, edges | 🎓 |
 | 1.7 | Refactor: providers, ingestion, retrieval, generation, graph | 🛠️ |
-| 1.8 | Routing: small talk vs document questions, and chat history | 🛠️ |
+| 1.8 | Routing: chat and general questions vs document questions, and chat history | 🛠️ |
 | 1.9 | The CLI and the Streamlit chat UI | 🛠️ |
 | 1.10 | Testing the whole flow offline, and CI | 🛠️ |
 
@@ -122,15 +122,23 @@ LangGraph builds an app as a **graph**:
 
 ```mermaid
 flowchart LR
-    S((START)) --> RT{route<br/>small talk or documents?}
-    RT -- chat --> C[chat<br/>friendly reply] --> E((END))
+    S((START)) --> RT{route<br/>documents needed?}
+    RT -- chat --> C[chat<br/>small talk + general answers] --> E((END))
     RT -- documents --> R[retrieve<br/>question → chunks] --> G[generate<br/>chunks → cited answer] --> E
 ```
 
-**Why route?** Users don't only ask questions. *"Hi!"*, *"thanks"* or *"my name is Asha"* shouldn't trigger
-a document search (which would answer *"I don't know based on the documents"*). The `route` node asks the
-LLM to label each message `chat` or `documents`. **When unsure, it picks `documents`:** an extra search is
-safer than an invented answer.
+**Why route?** Users don't only ask about the documents. *"Hi!"*, *"thanks"*, *"my name is Asha"* or a
+general question like *"What is machine learning?"* or *"Write a polite out-of-office message"* shouldn't
+trigger a document search (which would answer *"I don't know based on the documents"*). The `route` node asks
+the LLM to label each message:
+
+| Route | Examples | Answered by |
+|---|---|---|
+| `chat` | greetings, thanks, *"what's my name?"*, general knowledge, coding, writing help | the LLM's own knowledge |
+| `documents` | anything that depends on **this company**: leave, laptops, policies, offices | only the retrieved chunks, with citations |
+
+**When unsure, it picks `documents`:** an extra search is safer than an invented answer. And the chat prompt
+forbids inventing company facts, so *"How many leave days do I get?"* never gets a made-up general answer.
 
 **Chat history:** the UI and the CLI pass the conversation so far (`history`) into the graph. The last
 10 messages are added to every prompt, so the bot remembers your name and understands *"Can I carry
@@ -235,6 +243,7 @@ Questions to try:
 - *What's the laptop replacement policy, and who do I call if mine is stolen?* (needs **both** documents)
 - *What is the CEO's favourite colour?* (should say **I don't know**)
 - *Hi! I'm Asha.* then later *What's my name?* (small talk: no sources, but it remembers)
+- *What is the difference between a list and a tuple in Python?* (a general question: answered directly, no sources)
 - *How many annual leaves do I get?* then *Can I carry them forward?* (a follow-up that uses the history)
 
 ## ✍️ Exercises
