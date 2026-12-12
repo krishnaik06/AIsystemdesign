@@ -25,7 +25,8 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 |---|---|---|---|
 | – | `main` | Syllabus and this guide | How the course is organized |
 | 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow that also handles small talk, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/(conditional) edges |
-| 2 | `02-ingestion` *(coming)* | More file types, chunking strategies, richer metadata | Why parsing and chunking decide answer quality |
+| 2 | `02-ingestion` | DOCX, HTML and CSV loaders, 3 chunking strategies (fixed, recursive, structure-aware), section-aware citations, a chunking experiment | Why parsing and chunking decide answer quality; metadata design |
+| 3 | `03-vector-databases` *(coming)* | A production vector DB and metadata filtering | ANN search, choosing a vector DB |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
 
 **To follow along:**
@@ -54,12 +55,14 @@ git diff 01-basic-rag 02-ingestion -- app/    # the code changes
 ├── README.md            ← you are here (the map)
 ├── syllabus.md          ← the full course outline
 ├── sections/            ← lecture notes + hands-on scripts, one folder per section
-│   └── 01-basic-rag/
+│   ├── 01-basic-rag/
+│   └── 02-ingestion/
 ├── app/                 ← the DocuMind application (grows every section)
 ├── ui/                  ← the Streamlit chat app
 ├── tests/               ← automated tests (run offline with fake models, no API key)
 ├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
+├── data/eval/           ← question sets for experiments (from 02)
 ├── .github/workflows/   ← CI: lint + tests on every push
 ├── pyproject.toml       ← dependencies (managed by uv)
 └── .env.example         ← copy to .env and add your OpenAI API key
@@ -108,7 +111,7 @@ DocuMind has two flows. Keep this picture in mind; every section improves one of
 ```mermaid
 flowchart LR
     subgraph Ingestion ["1 · Ingestion (offline)"]
-        A[Files: PDF / MD / TXT] --> B[Loaders] --> C[Chunker] --> D[Embedder] --> E[(Vector Store)]
+        A[Files: PDF / DOCX / HTML / CSV / MD] --> B[Loaders] --> C[Chunker] --> D[Embedder] --> E[(Vector Store)]
     end
     subgraph Query ["2 · Query (online, per question)"]
         Q[User question] --> R[Retriever] --> G[Generator: prompt + LLM] --> ANS[Answer + sources]
@@ -118,10 +121,8 @@ flowchart LR
 
 | Step | Module | Job |
 |---|---|---|
-| Step | Module | Job |
-|---|---|---|
 | Load | `app/ingestion/loaders.py` | Read files into LangChain `Document`s (text + metadata) |
-| Chunk | `app/ingestion/chunker.py` | Split documents into small overlapping chunks |
+| Chunk | `app/ingestion/chunker.py` | Split documents into chunks (fixed, recursive or by section) |
 | Embed | `app/providers/embeddings.py` | `OpenAIEmbeddings`: turn text into vectors |
 | Store | `app/providers/vectorstore.py` | `Chroma`: save vectors and search them |
 | Retrieve | `app/retrieval/retriever.py` | Find the chunks most similar to the question |
