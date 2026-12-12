@@ -194,6 +194,7 @@ app/
 ├── ingestion/pipeline.py     ← chunk ids are UUIDs
 └── cli.py                    ← + stats; ask/chat take --source and --file-type
 ui/streamlit_app.py           ← "Search only in" filter; shows which vector DB is used
+ui/architecture.py            ← the "🏗️ Architecture" view, updated for Section 3
 scripts/ann_demo.py           ← NEW: IVF vs exact search, recall vs speed (offline)
 docker-compose.yml            ← NEW: Qdrant server
 tests/test_vector_stores.py   ← NEW: the same tests on Chroma AND Qdrant, filters, ANN demo
@@ -217,6 +218,7 @@ uv run python -m app.cli ask "What does a hotel cost?" --file-type docx
 
 # The UI: pick files in "Search only in", then ask
 uv run streamlit run ui/streamlit_app.py
+#   → "🏗️ Architecture" at the top shows what changed from Section 2
 
 uv run pytest -q          # every vector store test runs on Chroma AND Qdrant
 ```

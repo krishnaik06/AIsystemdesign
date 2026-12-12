@@ -15,54 +15,59 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 2 · Ingestion Pipeline"
-BRANCH = "02-ingestion"
-PREVIOUS = "01-basic-rag"  # the branch before this one (None: this is the first)
+SECTION = "Section 3 · Vector Databases"
+BRANCH = "03-vector-databases"
+PREVIOUS = "02-ingestion"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf .docx .html .csv", True),
-    ("Loaders", "LOADERS registry · clean text", True),
-    ("Chunker", "fixed · recursive · markdown", True),
-    ("Metadata", "page · row · section · ingested_at", True),
+    ("Files", ".md .txt .pdf .docx .html .csv", False),
+    ("Loaders", "LOADERS registry · clean text", False),
+    ("Chunker", "fixed · recursive · markdown", False),
+    ("Metadata", "page · row · section · ingested_at", False),
     ("Embeddings", "providers/embeddings.py", False),
-    ("Vector store", "Chroma (folder)", False),
+    ("Vector store", "Chroma or Qdrant · UUID ids", True),
 ]
 QUERY = [
-    ("Question", "UI · CLI + history", False),
+    ("Question", "+ \"Search only in\" filter", True),
     ("LangGraph", "graph/builder.py", False),
-    ("Retriever", "top-k similarity", False),
+    ("Retriever", "top-k + metadata filters", True),
     ("Generator", "prompt + ChatOpenAI", False),
-    ("Answer", "cites file · page · row · section", True),
+    ("Answer", "cites file · page · row · section", False),
 ]
 
 MODULES = [
     ("Settings", "app/config.py", "Every setting, read from .env"),
     ("Providers", "app/providers/", "One factory per service: LLM, embeddings, vector store"),
+    ("Vector DBs", "app/providers/vectorstore.py", "BUILDERS: Chroma or Qdrant, picked in .env"),
     ("Loaders", "app/ingestion/loaders.py", "One loader per file type (LOADERS registry)"),
     ("Chunker", "app/ingestion/chunker.py", "Three strategies (STRATEGIES registry)"),
     ("Metadata", "app/ingestion/metadata.py", "source_label(): the citation shown to users"),
     ("Pipeline", "app/ingestion/pipeline.py", "Load → chunk → store with stable ids"),
     ("Retrieval", "app/retrieval/retriever.py", "Find the top-k chunks for a question"),
+    ("Filters", "app/retrieval/filters.py", "One filter dict, translated for each database"),
     ("Generation", "app/generation/", "Prompts, router, chat reply, cited answer"),
     ("Graph", "app/graph/", "LangGraph: state, nodes, builder"),
     ("Interfaces", "app/cli.py · ui/", "CLI (+ inspect) and this app: both call the same graph"),
-    ("Experiment", "scripts/compare_chunking.py", "Which chunking strategy retrieves best?"),
+    ("Experiments", "scripts/compare_chunking.py · ann_demo.py",
+     "Chunking strategies; exact vs approximate (IVF) search"),
+    ("Qdrant server", "docker-compose.yml", "docker compose up -d → Qdrant on port 6333"),
 ]
 
 WHATS_DIFFERENT = """
-**Section 1 answered questions; Section 2 makes sure the documents go in well.**
-Only the ingestion side changed: the question flow and the LangGraph graph are the same.
+**Section 2 put better chunks in; Section 3 is about the database that stores and searches them.**
+The ingestion side and the LangGraph graph are unchanged.
 
-- **More file types:** `.docx`, `.html` and `.csv` join `.md`, `.txt` and `.pdf`, through a
-  `LOADERS` registry (one function per type). Tables become Markdown, HTML is cleaned.
-- **Three chunking strategies:** `fixed`, `recursive` and `markdown` (split by headings),
-  chosen with `CHUNK_STRATEGY` in `.env`. Default: `markdown`.
-- **Richer metadata on every chunk:** file type, title, page, row, section, `ingested_at`.
-- **Better citations:** answers cite *northwind_handbook.md — Leave > Annual leave*
-  or *northwind_offices.csv — Row 2* instead of just the file name.
-- **Tools to look inside:** `python -m app.cli inspect <file>` shows the chunks, and
-  `scripts/compare_chunking.py` scores the strategies on test questions.
+- **Two vector databases, one switch:** `VECTOR_STORE=chroma` or `qdrant` in `.env`. A
+  `BUILDERS` registry in `providers/vectorstore.py` builds either; the rest of the app doesn't care.
+- **Qdrant three ways:** a local folder (no server), `:memory:` (tests), or a server via
+  `QDRANT_URL` (`docker compose up -d`, or Qdrant Cloud with `QDRANT_API_KEY`).
+- **Metadata filters:** search only some files or file types. One neutral filter dict is
+  translated for Chroma, Qdrant or the in-memory store. Try **"Search only in"** in the sidebar,
+  or `--source` / `--file-type` on the CLI.
+- **UUID chunk ids:** still stable (a hash of the chunk), now in a format Qdrant accepts.
+- **New tools:** `python -m app.cli stats`, and `scripts/ann_demo.py` shows how approximate
+  search (IVF) trades a little recall for a lot of speed.
 """
 
 
@@ -133,10 +138,11 @@ def render(settings: Settings, graph) -> None:
 
     st.markdown("#### Running with")
     items = config_items(settings)
-    for col, (label, value) in zip(st.columns(len(items)), items, strict=True):
-        with col.container(border=True):
-            st.caption(label)
-            st.markdown(f"`{value}`")
+    for start in range(0, len(items), 4):  # rows of 4 cards
+        for col, (label, value) in zip(st.columns(4), items[start:start + 4], strict=False):
+            with col.container(border=True):
+                st.caption(label)
+                st.markdown(f"`{value}`")
 
     st.markdown("#### Where each part lives")
     st.table([{"Part": p, "Code": c, "Job": j} for p, c, j in MODULES], hide_index=True)
@@ -146,6 +152,8 @@ def config_items(settings: Settings) -> list[tuple[str, str]]:
     return [
         ("LLM", settings.llm_model),
         ("Embeddings", settings.embedding_model),
+        ("Vector DB", settings.vector_store),
+        ("Collection", settings.collection_name),
         ("Chunking", settings.chunk_strategy),
         ("Chunk size / overlap", f"{settings.chunk_size} / {settings.chunk_overlap}"),
         ("Top-k", str(settings.top_k)),
