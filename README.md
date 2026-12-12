@@ -26,7 +26,8 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | – | `main` | Syllabus and this guide | How the course is organized |
 | 1 | `01-basic-rag` | Setup, one-file RAG, modular RAG with a LangGraph flow that also handles small talk and general questions, CLI, **Streamlit UI**, offline tests + CI | The RAG pipeline, LangChain components, LangGraph state/nodes/(conditional) edges |
 | 2 | `02-ingestion` | DOCX, HTML and CSV loaders, 3 chunking strategies (fixed, recursive, structure-aware), section-aware citations, a chunking experiment | Why parsing and chunking decide answer quality; metadata design |
-| 3 | `03-vector-databases` *(coming)* | A production vector DB and metadata filtering | ANN search, choosing a vector DB |
+| 3 | `03-vector-databases` | Qdrant next to Chroma (switch with `VECTOR_STORE`), metadata filtering in the UI and CLI, an ANN recall-vs-speed demo, Docker for a Qdrant server | How ANN search works (IVF, HNSW), choosing a vector DB, filters vs collections |
+| 4 | `04-advanced-retrieval` *(coming)* | Hybrid search, reranking, query transformations | Why pure vector search misses things |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.2 … v1.0 |
 
 **To follow along:**
@@ -56,7 +57,8 @@ git diff 01-basic-rag 02-ingestion -- app/    # the code changes
 ├── syllabus.md          ← the full course outline
 ├── sections/            ← lecture notes + hands-on scripts, one folder per section
 │   ├── 01-basic-rag/
-│   └── 02-ingestion/
+│   ├── 02-ingestion/
+│   └── 03-vector-databases/
 ├── app/                 ← the DocuMind application (grows every section)
 ├── ui/                  ← the Streamlit chat app
 ├── tests/               ← automated tests (run offline with fake models, no API key)
@@ -124,7 +126,7 @@ flowchart LR
 | Load | `app/ingestion/loaders.py` | Read files into LangChain `Document`s (text + metadata) |
 | Chunk | `app/ingestion/chunker.py` | Split documents into chunks (fixed, recursive or by section) |
 | Embed | `app/providers/embeddings.py` | `OpenAIEmbeddings`: turn text into vectors |
-| Store | `app/providers/vectorstore.py` | `Chroma`: save vectors and search them |
+| Store | `app/providers/vectorstore.py` | `Chroma` or `Qdrant`: save vectors and search them |
 | Retrieve | `app/retrieval/retriever.py` | Find the chunks most similar to the question |
 | Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer |
 | Orchestrate | `app/graph/` | A LangGraph graph: `route` → small talk and general questions (`chat`) or `retrieve → generate` |
