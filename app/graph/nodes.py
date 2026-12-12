@@ -11,6 +11,7 @@ from langchain_core.retrievers import BaseRetriever
 
 from app.generation.generator import chat_reply, classify_question, generate_answer
 from app.graph.state import ChatState
+from app.retrieval.retriever import retrieve as retrieve_chunks
 
 
 def make_route_node(llm: BaseChatModel):
@@ -31,8 +32,8 @@ def make_chat_node(llm: BaseChatModel):
 
 def make_retrieve_node(retriever: BaseRetriever):
     def retrieve(state: ChatState) -> dict:
-        """Find the chunks most relevant to the question."""
-        return {"documents": retriever.invoke(state["question"])}
+        """Find the chunks most relevant to the question (only matching ones, if filtered)."""
+        return {"documents": retrieve_chunks(retriever, state["question"], state.get("filters"))}
 
     return retrieve
 

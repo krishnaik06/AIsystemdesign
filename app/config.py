@@ -32,9 +32,13 @@ class Settings(BaseSettings):
     temperature: float = 0.0
     embedding_model: str = "text-embedding-3-small"
 
-    # ---- Vector store (Chroma, saved on disk) ----
-    chroma_path: str = "storage/chroma"  # relative to the project folder
-    collection_name: str = "documind"
+    # ---- Vector store ----
+    vector_store: Literal["chroma", "qdrant"] = "chroma"  # which database to use
+    collection_name: str = "documind"  # a "table" of vectors inside the database
+    chroma_path: str = "storage/chroma"  # Chroma: folder, relative to the project
+    qdrant_url: str | None = None  # Qdrant server, e.g. http://localhost:6333
+    qdrant_api_key: SecretStr | None = None  # Qdrant Cloud only
+    qdrant_path: str = "storage/qdrant"  # Qdrant without a server: folder on disk
 
     # ---- Ingestion ----
     # How documents are cut into chunks: "fixed", "recursive" or "markdown" (by section).

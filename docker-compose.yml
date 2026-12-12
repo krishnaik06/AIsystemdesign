@@ -1,0 +1,10 @@
+# Services DocuMind can use. Start one with:   docker compose up -d qdrant
+# Stop with:                                    docker compose down
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports:
+      - "6333:6333"   # REST API + web dashboard: http://localhost:6333/dashboard
+      - "6334:6334"   # gRPC
+    volumes:
+      - ./storage/qdrant_server:/qdrant/storage   # vectors survive container restarts
