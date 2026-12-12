@@ -21,11 +21,11 @@ PREVIOUS = "01-basic-rag"  # the branch before this one (None: this is the first
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf .docx .html .csv", True),
-    ("Loaders", "LOADERS registry · clean text", True),
-    ("Chunker", "fixed · recursive · markdown", True),
-    ("Metadata", "page · row · section · ingested_at", True),
-    ("Embeddings", "providers/embeddings.py", False),
+    ("Files", ".md .txt .pdf\n.docx .html .csv", True),
+    ("Loaders", "LOADERS registry\n+ clean text", True),
+    ("Chunker", "fixed · recursive\n· markdown", True),
+    ("Metadata", "page · row · section\ningested_at", True),
+    ("Embeddings", "providers/\nembeddings.py", False),
     ("Vector store", "Chroma (folder)", False),
 ]
 QUERY = [
@@ -33,7 +33,7 @@ QUERY = [
     ("LangGraph", "graph/builder.py", False),
     ("Retriever", "top-k similarity", False),
     ("Generator", "prompt + ChatOpenAI", False),
-    ("Answer", "cites file · page · row · section", True),
+    ("Answer", "cites file · page\n· row · section", True),
 ]
 
 MODULES = [
@@ -71,6 +71,7 @@ Only the ingestion side changed: the question flow and the LangGraph graph are t
 # ---------------------------------------------------------------
 def node(name: str, label: str, sub: str, highlight: bool) -> str:
     fill, border, color = ("#3A3220", GOLD, GOLD) if highlight else (PANEL, EDGE, TEXT)
+    sub = sub.replace("\n", "<BR/>")  # "\n" in a subtitle = a second line
     html = (f'<<B>{label}</B><BR/><FONT POINT-SIZE="10" COLOR="{MUTED}">{sub}</FONT>>')
     return (f'{name} [label={html}, shape=box, style="rounded,filled", fillcolor="{fill}", '
             f'color="{border}", fontcolor="{color}", fontname="Helvetica", margin="0.2,0.1"];')
