@@ -16,5 +16,7 @@ class ChatState(TypedDict, total=False):
     history: list[BaseMessage]  # filled by the caller: earlier turns of the conversation
     filters: Filters  # optional, from the caller: search only matching chunks
     route: Literal["documents", "chat"]  # filled by the "route" node
-    documents: list[Document]  # filled by the "retrieve" node (empty for chat)
+    search_question: str  # filled by "transform": the question, made standalone
+    queries: list[str]  # filled by "transform": what to search for (1 or more)
+    documents: list[Document]  # "retrieve": candidates; "rerank": the best top_k (chat: [])
     answer: str  # filled by the "chat" or "generate" node

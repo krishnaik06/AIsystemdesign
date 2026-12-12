@@ -2,16 +2,23 @@ from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.vectorstores import VectorStore, VectorStoreRetriever
 
+from app.config import Settings
 from app.retrieval.filters import Filters, to_native_filter
+from app.retrieval.hybrid import HybridRetriever
 
 
 def get_retriever(vector_store: VectorStore, top_k: int) -> VectorStoreRetriever:
-    """Plain similarity search: the `top_k` chunks closest to the question.
-
-    Section 4 upgrades this to hybrid search + reranking. Callers won't change,
-    because they only use `retriever.invoke(question)`.
-    """
+    """Plain similarity search: the `top_k` chunks closest to the question (Sections 1–3)."""
     return vector_store.as_retriever(search_kwargs={"k": top_k})
+
+
+def make_retriever(vector_store: VectorStore, settings: Settings) -> HybridRetriever:
+    """Section 4's first stage: fetch `fetch_k` CANDIDATES (vector or hybrid search).
+
+    Fetching more than we need is deliberate: the reranker then picks the best `top_k`.
+    """
+    return HybridRetriever(vector_store=vector_store, k=settings.fetch_k,
+                           mode=settings.retrieval_mode)
 
 
 def retrieve(
@@ -22,6 +29,8 @@ def retrieve(
     The filter is translated into the database's own language, then passed to the
     search for this one question (the retriever itself stays unchanged).
     """
+    if isinstance(retriever, HybridRetriever):  # it translates the filter itself
+        return retriever.invoke(question, filters=filters)
     if not filters:
         return retriever.invoke(question)
     if not isinstance(retriever, VectorStoreRetriever):

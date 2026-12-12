@@ -19,6 +19,13 @@ dependencies = [
     "streamlit>=1.68.0",
 ]
 
+[project.optional-dependencies]
+# Section 4: the local cross-encoder reranker (RERANKER=cross-encoder).
+# Large (it brings PyTorch), so it's optional:  uv sync --extra rerank
+rerank = [
+    "sentence-transformers>=3.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

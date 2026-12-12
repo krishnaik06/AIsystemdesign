@@ -29,7 +29,7 @@ def offline_app(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-real-key")
     monkeypatch.setenv("CHROMA_PATH", str(tmp_path / "chroma"))
 
-    def fake_build_graph(llm, retriever):
+    def fake_build_graph(llm, retriever, **options):
         fake_llm = FakeListChatModel(responses=["chat", "Hello! How can I help you today?"])
         empty = InMemoryVectorStore(DeterministicFakeEmbedding(size=8))
         return real_build_graph(fake_llm, get_retriever(empty, top_k=1))

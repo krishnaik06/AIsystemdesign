@@ -10,14 +10,16 @@ The vector database: ONE factory, several back-ends. Pick one with VECTOR_STORE 
 The rest of the app uses LangChain's `VectorStore` interface (add_documents,
 similarity_search, as_retriever), so switching databases touches only this file.
 
-The few things that interface does NOT cover (list what's stored, empty the
-store) are the small helpers at the bottom: one `isinstance` branch per database.
+The few things that interface does NOT cover (list or count what's stored, read every
+chunk back, empty the store) are the small helpers at the bottom: one `isinstance` branch
+per database.
 """
 
 import atexit
 from functools import lru_cache
 
 from langchain_chroma import Chroma
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import InMemoryVectorStore, VectorStore
 from langchain_qdrant import QdrantVectorStore
@@ -93,6 +95,41 @@ def stored_metadatas(store: VectorStore) -> list[dict]:
                 return metadatas
     if isinstance(store, InMemoryVectorStore):
         return [record["metadata"] for record in store.store.values()]
+    raise TypeError(f"Unsupported vector store: {type(store).__name__}")
+
+
+def stored_documents(store: VectorStore) -> list[Document]:
+    """Every stored chunk with its text and metadata (keyword search needs the text)."""
+    if isinstance(store, Chroma):
+        data = store.get(include=["documents", "metadatas"])
+        return [Document(page_content=text, metadata=meta or {}, id=id_)
+                for id_, text, meta in zip(data["ids"], data["documents"], data["metadatas"],
+                                           strict=True)]
+    if isinstance(store, QdrantVectorStore):
+        documents, offset = [], None
+        while True:
+            points, offset = store.client.scroll(
+                store.collection_name, limit=256, offset=offset, with_payload=True
+            )
+            documents += [Document(page_content=(p.payload or {}).get("page_content", ""),
+                                   metadata=(p.payload or {}).get("metadata") or {},
+                                   id=str(p.id)) for p in points]
+            if offset is None:
+                return documents
+    if isinstance(store, InMemoryVectorStore):
+        return [Document(page_content=r["text"], metadata=r["metadata"], id=r["id"])
+                for r in store.store.values()]
+    raise TypeError(f"Unsupported vector store: {type(store).__name__}")
+
+
+def count_chunks(store: VectorStore) -> int:
+    """How many chunks are stored, without reading them (cheap: asked before every search)."""
+    if isinstance(store, Chroma):
+        return store._collection.count()  # the underlying chromadb collection
+    if isinstance(store, QdrantVectorStore):
+        return store.client.count(store.collection_name).count
+    if isinstance(store, InMemoryVectorStore):
+        return len(store.store)
     raise TypeError(f"Unsupported vector store: {type(store).__name__}")
 
 

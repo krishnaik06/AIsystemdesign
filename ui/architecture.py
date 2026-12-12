@@ -15,59 +15,63 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 3 · Vector Databases"
-BRANCH = "03-vector-databases"
-PREVIOUS = "02-ingestion"  # the branch before this one (None: this is the first)
+SECTION = "Section 4 · Advanced Retrieval"
+BRANCH = "04-advanced-retrieval"
+PREVIOUS = "03-vector-databases"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
     ("Files", ".md .txt .pdf\n.docx .html .csv", False),
     ("Loaders", "LOADERS registry\n+ clean text", False),
     ("Chunker", "fixed · recursive\n· markdown", False),
-    ("Metadata", "page · row · section\ningested_at", False),
+    ("Context", "optional: title › section\nor an LLM sentence", True),
     ("Embeddings", "providers/\nembeddings.py", False),
-    ("Vector store", "Chroma or Qdrant\nUUID ids", True),
+    ("Vector store", "Chroma or Qdrant\nUUID ids", False),
 ]
 QUERY = [
-    ("Question", "+ \"Search only in\"\nfilter", True),
-    ("LangGraph", "graph/builder.py", False),
-    ("Retriever", "top-k\n+ metadata filters", True),
-    ("Generator", "prompt + ChatOpenAI", False),
-    ("Answer", "cites file · page\n· row · section", False),
+    ("Question", "UI · CLI\n+ history", False),
+    ("Transform", "rewrite · multi-query\n· HyDE · decompose", True),
+    ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", True),
+    ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", True),
+    ("Generator", "prompt +\nChatOpenAI", False),
+    ("Answer", "cites sources\n+ relevance", False),
 ]
+GOLD_NODES = {"transform", "retrieve", "rerank"}  # LangGraph nodes new or changed here
 
 MODULES = [
     ("Settings", "app/config.py", "Every setting, read from .env"),
     ("Providers", "app/providers/", "One factory per service: LLM, embeddings, vector store"),
-    ("Vector DBs", "app/providers/vectorstore.py", "BUILDERS: Chroma or Qdrant, picked in .env"),
-    ("Loaders", "app/ingestion/loaders.py", "One loader per file type (LOADERS registry)"),
-    ("Chunker", "app/ingestion/chunker.py", "Three strategies (STRATEGIES registry)"),
-    ("Metadata", "app/ingestion/metadata.py", "source_label(): the citation shown to users"),
-    ("Pipeline", "app/ingestion/pipeline.py", "Load → chunk → store with stable ids"),
-    ("Retrieval", "app/retrieval/retriever.py", "Find the top-k chunks for a question"),
+    ("Vector DBs", "app/providers/vectorstore.py", "Chroma or Qdrant (+ read chunks back, count)"),
+    ("Ingestion", "app/ingestion/", "Load → chunk → (context) → store with stable ids"),
+    ("Context", "app/ingestion/contextual.py", "Contextual chunks: headers or an LLM sentence"),
+    ("Transforms", "app/retrieval/query_transform.py", "Rewrite, multi-query, HyDE, decompose"),
+    ("Hybrid", "app/retrieval/hybrid.py", "BM25 + vector search, merged with RRF"),
+    ("Corpus", "app/retrieval/corpus.py", "Cached copy of all chunks, for BM25 and parents"),
+    ("Reranker", "app/retrieval/reranker.py", "RERANKERS: llm · cross-encoder · none"),
+    ("Parents", "app/retrieval/parents.py", "Swap each hit for its whole section"),
     ("Filters", "app/retrieval/filters.py", "One filter dict, translated for each database"),
-    ("Generation", "app/generation/", "Prompts, router, chat reply, cited answer"),
-    ("Graph", "app/graph/", "LangGraph: state, nodes, builder"),
-    ("Interfaces", "app/cli.py · ui/", "CLI (+ inspect) and this app: both call the same graph"),
-    ("Experiments", "scripts/compare_chunking.py · ann_demo.py",
-     "Chunking strategies; exact vs approximate (IVF) search"),
-    ("Qdrant server", "docker-compose.yml", "docker compose up -d → Qdrant on port 6333"),
+    ("Generation", "app/generation/", "All prompts, router, chat reply, cited answer"),
+    ("Graph", "app/graph/", "route → transform → retrieve → rerank → generate"),
+    ("Interfaces", "app/cli.py · ui/", "CLI (ask --trace) and this app: the same graph"),
+    ("Experiment", "scripts/compare_retrieval.py", "Hit rate of keywords, vector, hybrid, rerank"),
 ]
 
 WHATS_DIFFERENT = """
-**Section 2 put better chunks in; Section 3 is about the database that stores and searches them.**
-The ingestion side and the LangGraph graph are unchanged.
+**Section 3 stored the chunks well; Section 4 finds the RIGHT ones.** Plain vector search
+misses exact terms ("Torstraße 88", "MFA"), synonyms ("PTO" vs "paid leave") and
+multi-part questions. Ingestion and the databases are unchanged (one optional extra).
 
-- **Two vector databases, one switch:** `VECTOR_STORE=chroma` or `qdrant` in `.env`. A
-  `BUILDERS` registry in `providers/vectorstore.py` builds either; the rest of the app doesn't care.
-- **Qdrant three ways:** a local folder (no server), `:memory:` (tests), or a server via
-  `QDRANT_URL` (`docker compose up -d`, or Qdrant Cloud with `QDRANT_API_KEY`).
-- **Metadata filters:** search only some files or file types. One neutral filter dict is
-  translated for Chroma, Qdrant or the in-memory store. Try **"Search only in"** in the sidebar,
-  or `--source` / `--file-type` on the CLI.
-- **UUID chunk ids:** still stable (a hash of the chunk), now in a format Qdrant accepts.
-- **New tools:** `python -m app.cli stats`, and `scripts/ann_demo.py` shows how approximate
-  search (IVF) trades a little recall for a lot of speed.
+- **Hybrid search:** vector search + **BM25** keyword search, merged with **Reciprocal Rank
+  Fusion**. `RETRIEVAL_MODE=hybrid` (default) or `vector`.
+- **Reranking:** fetch `FETCH_K=20` candidates, then a reranker keeps the best `TOP_K`.
+  `RERANKER=llm` (OpenAI, default), `cross-encoder` (local model, `uv sync --extra rerank`)
+  or `none`. Sources now show each chunk's relevance score.
+- **Query transformations:** a new `transform` node: follow-ups are rewritten as standalone
+  questions, plus `multi-query`, `hyde` or `decompose` (`QUERY_TRANSFORM`).
+- **Parent documents and contextual chunks:** `PARENT_CONTEXT=true` sends the whole section
+  around each hit; `CONTEXTUAL_CHUNKS=headers|llm` adds a "where am I?" line before embedding.
+- **See and compare:** pick techniques under **Settings** in the sidebar, run
+  `python -m app.cli ask "..." --trace`, or score them all with `scripts/compare_retrieval.py`.
 """
 
 
@@ -104,7 +108,7 @@ def langgraph_dot(graph) -> str:
             lines.append(f'"{name}" [label="{label}", shape=circle, style=filled, '
                          f'fillcolor="{PANEL}", color="{EDGE}", fontsize=10];')
         else:
-            gold = name == "route"
+            gold = name in GOLD_NODES
             lines.append(f'"{name}" [shape=box, style="rounded,filled", '
                          f'fillcolor="{"#3A3220" if gold else PANEL}", '
                          f'color="{GOLD if gold else EDGE}"];')
@@ -135,7 +139,7 @@ def render(settings: Settings, graph) -> None:
     st.markdown("#### The LangGraph flow (drawn from the running app)")
     st.graphviz_chart(langgraph_dot(graph), width="stretch")
     st.caption("Dashed gold arrows: the router chooses one. Small talk and general questions → "
-               "`chat`; company questions → `retrieve → generate`.")
+               "`chat`; company questions → `transform → retrieve → rerank → generate`.")
 
     st.markdown("#### Running with")
     items = config_items(settings)
@@ -154,8 +158,10 @@ def config_items(settings: Settings) -> list[tuple[str, str]]:
         ("LLM", settings.llm_model),
         ("Embeddings", settings.embedding_model),
         ("Vector DB", settings.vector_store),
-        ("Collection", settings.collection_name),
-        ("Chunking", settings.chunk_strategy),
-        ("Chunk size / overlap", f"{settings.chunk_size} / {settings.chunk_overlap}"),
-        ("Top-k", str(settings.top_k)),
+        ("Chunking · context", f"{settings.chunk_strategy} · {settings.contextual_chunks}"),
+        ("Search", settings.retrieval_mode),
+        ("Reranker", settings.reranker),
+        ("Query transform", settings.query_transform),
+        ("Candidates → top-k", f"{settings.fetch_k} → {settings.top_k}"),
+        ("Parent context", "on" if settings.parent_context else "off"),
     ]

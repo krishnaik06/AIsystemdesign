@@ -45,9 +45,21 @@ class Settings(BaseSettings):
     chunk_strategy: Literal["fixed", "recursive", "markdown"] = "markdown"
     chunk_size: int = 800  # max characters per chunk
     chunk_overlap: int = 150  # characters shared by neighbouring chunks
+    # Contextual chunks: "off", "headers" (prepend title + section, free)
+    # or "llm" (the LLM writes a one-line context per chunk, costs one call per chunk).
+    contextual_chunks: Literal["off", "headers", "llm"] = "off"
 
     # ---- Retrieval ----
-    top_k: int = 4  # chunks retrieved per question
+    top_k: int = 4  # chunks that finally reach the LLM
+    retrieval_mode: Literal["vector", "hybrid"] = "hybrid"  # hybrid = vectors + BM25 keywords
+    fetch_k: int = 20  # candidates fetched per search, before reranking cuts them to top_k
+    # Reranker: "none", "llm" (OpenAI scores the candidates) or "cross-encoder" (a local
+    # model, needs `uv sync --extra rerank`).
+    reranker: Literal["none", "llm", "cross-encoder"] = "llm"
+    cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # How the question is turned into search queries before searching.
+    query_transform: Literal["none", "rewrite", "multi-query", "hyde", "decompose"] = "rewrite"
+    parent_context: bool = False  # send the whole section around each hit, not just the chunk
 
 
 @lru_cache

@@ -12,6 +12,7 @@ import base64
 import html
 import sys
 import time
+import typing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,8 +21,8 @@ sys.path.insert(0, str(ROOT))  # make "app" importable when Streamlit runs this 
 import streamlit as st  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
-from app.config import get_settings  # noqa: E402
-from app.graph.builder import build_graph  # noqa: E402
+from app.config import Settings, get_settings  # noqa: E402
+from app.graph.builder import graph_from_store  # noqa: E402
 from app.ingestion.loaders import SUPPORTED  # noqa: E402
 from app.ingestion.metadata import source_label  # noqa: E402
 from app.ingestion.pipeline import ingest  # noqa: E402
@@ -32,7 +33,6 @@ from app.providers.vectorstore import (  # noqa: E402
     get_vector_store,
     stored_metadatas,
 )
-from app.retrieval.retriever import get_retriever  # noqa: E402
 from ui.architecture import render as render_architecture  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
@@ -70,10 +70,23 @@ BOT_AVATAR = ":material/smart_toy:"
 # (Streamlit re-runs this whole script on every click).
 # ---------------------------------------------------------------
 @st.cache_resource
-def get_components():
-    vector_store = get_vector_store(settings, get_embeddings(settings))
-    graph = build_graph(get_llm(settings), get_retriever(vector_store, settings.top_k))
-    return vector_store, graph
+def get_store():
+    return get_vector_store(settings, get_embeddings(settings))
+
+
+@st.cache_resource
+def get_graph(retrieval_mode: str, reranker: str, query_transform: str, parent_context: bool):
+    """One graph per combination of the retrieval options picked in the sidebar."""
+    chosen = settings.model_copy(update={
+        "retrieval_mode": retrieval_mode, "reranker": reranker,
+        "query_transform": query_transform, "parent_context": parent_context,
+    })
+    return graph_from_store(get_store(), get_llm(chosen), chosen)
+
+
+def options(field: str) -> list[str]:
+    """The allowed values of a Literal setting, e.g. ["vector", "hybrid"]."""
+    return list(typing.get_args(Settings.model_fields[field].annotation))
 
 
 def knowledge_base(vector_store) -> tuple[int, list[str]]:
@@ -91,7 +104,9 @@ def to_history(messages: list[dict]) -> list:
 
 
 def source_line(i: int, doc) -> str:
-    return f"[{i}] {source_label(doc.metadata)}"
+    score = doc.metadata.get("rerank_score")  # set by the reranker (Section 4)
+    relevance = f" · relevance {score:g}" if score is not None else ""
+    return f"[{i}] {source_label(doc.metadata)}{relevance}"
 
 
 def show_user(content: str) -> None:
@@ -101,12 +116,14 @@ def show_user(content: str) -> None:
         st.markdown(bubble, unsafe_allow_html=True)
 
 
-def show_assistant(content: str, seconds: float | None, documents) -> None:
+def show_assistant(content: str, seconds: float | None, documents, queries=None) -> None:
     with st.chat_message("assistant", avatar=BOT_AVATAR):
         st.markdown(content)
         if seconds is not None:
             st.markdown(f'<div class="meta">Response time: {seconds:.2f} seconds</div>',
                         unsafe_allow_html=True)
+        if queries:  # the query transform changed what was searched for
+            st.caption("🔎 Searched for: " + " · ".join(f"“{q[:120]}”" for q in queries))
         if documents:  # chat and general answers have no sources
             with st.container(border=True):
                 st.markdown("**Retrieved Sources**")
@@ -122,7 +139,7 @@ def show_assistant(content: str, seconds: float | None, documents) -> None:
 st.markdown(
     f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
     'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
-    '<div class="app-subtitle">DocuMind v0.1 · Section 3 — Vector Databases</div></div></div>',
+    '<div class="app-subtitle">DocuMind v0.1 · Section 4 — Advanced Retrieval</div></div></div>',
     unsafe_allow_html=True,
 )
 st.divider()
@@ -138,7 +155,7 @@ if key is None or not key.get_secret_value().strip():
     )
     st.stop()
 
-vector_store, graph = get_components()
+vector_store = get_store()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []  # [{"role", "content", "seconds", "documents"}]
@@ -199,6 +216,31 @@ with st.sidebar:
             clear_vector_store(vector_store)
             st.rerun()
 
+        # Section 4: switch retrieval techniques live, to compare their answers.
+        st.markdown("**Retrieval**")
+        retrieval = {
+            "retrieval_mode": st.selectbox(
+                "Search", options("retrieval_mode"),
+                index=options("retrieval_mode").index(settings.retrieval_mode),
+                help="hybrid = vector search + BM25 keyword search, merged with RRF"),
+            "reranker": st.selectbox(
+                "Reranker", options("reranker"), index=options("reranker").index(settings.reranker),
+                help=f"Fetch {settings.fetch_k} candidates, keep the best {settings.top_k}"),
+            "query_transform": st.selectbox(
+                "Query transform", options("query_transform"),
+                index=options("query_transform").index(settings.query_transform)),
+            "parent_context": st.toggle(
+                "Send whole sections", value=settings.parent_context,
+                help="Parent-document retrieval: the LLM sees the section around each hit"),
+        }
+
+try:
+    graph = get_graph(**retrieval)
+except RuntimeError as error:  # e.g. the cross-encoder extra is not installed
+    st.error(str(error))
+    st.stop()
+settings = settings.model_copy(update=retrieval)  # what's in use now (Architecture view)
+
 # ---------------------------------------------------------------
 # Chat, or the Architecture view
 # ---------------------------------------------------------------
@@ -212,7 +254,8 @@ for message in st.session_state.messages:
     if message["role"] == "user":
         show_user(message["content"])
     else:
-        show_assistant(message["content"], message.get("seconds"), message.get("documents"))
+        show_assistant(message["content"], message.get("seconds"), message.get("documents"),
+                       message.get("queries"))
 
 if chunks == 0 and not st.session_state.messages:
     st.info(
@@ -228,7 +271,7 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
 
     with st.spinner("Thinking…"):
         start = time.perf_counter()
-        # START → route → chat  OR  START → route → retrieve → generate
+        # START → route → chat  OR  START → route → transform → retrieve → rerank → generate
         state = {"question": question, "history": history}
         if search_in:
             state["filters"] = {"source": search_in}  # only chunks from these files
@@ -240,6 +283,8 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
         "content": result["answer"],
         "seconds": seconds,
         "documents": result.get("documents"),
+        # Show the search queries only when the transform changed them.
+        "queries": [] if result.get("queries", [question]) == [question] else result["queries"],
     }
     st.session_state.messages.append(reply)
-    show_assistant(reply["content"], reply["seconds"], reply["documents"])
+    show_assistant(reply["content"], reply["seconds"], reply["documents"], reply["queries"])
