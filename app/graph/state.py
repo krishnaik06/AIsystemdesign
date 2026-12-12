@@ -20,3 +20,5 @@ class ChatState(TypedDict, total=False):
     queries: list[str]  # filled by "transform": what to search for (1 or more)
     documents: list[Document]  # "retrieve": candidates; "rerank": the best top_k (chat: [])
     answer: str  # filled by the "chat" or "generate" node
+    answerable: bool  # "generate": False when the documents don't contain the answer
+    citations: list[dict]  # "generate": passage, source, quote, verified (Section 5)

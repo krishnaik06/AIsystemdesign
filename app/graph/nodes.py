@@ -6,10 +6,12 @@ and returns the node itself: a function `state → updates`. This keeps nodes
 easy to test: pass in fakes, call the node, check what it returns.
 """
 
+from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.retrievers import BaseRetriever
 
-from app.generation.generator import chat_reply, classify_question, generate_answer
+from app.generation.citations import check_citations
+from app.generation.generator import NO_ANSWER, chat_reply, classify_question, generate_answer
 from app.graph.state import ChatState
 from app.retrieval.hybrid import reciprocal_rank_fusion
 from app.retrieval.parents import ParentExpander
@@ -74,11 +76,31 @@ def make_rerank_node(reranker: Reranker | None = None, top_k: int | None = None,
     return rerank
 
 
-def make_generate_node(llm: BaseChatModel):
+def context_is_weak(documents: list[Document], min_relevance: float | None) -> bool:
+    """True when nothing was found, or when even the best chunk scored below min_relevance."""
+    if not documents:
+        return True
+    scores = [d.metadata.get("rerank_score") for d in documents]
+    if min_relevance is None or None in scores:
+        return False  # no scores to judge by: let the LLM decide
+    return max(scores) < min_relevance
+
+
+def make_generate_node(llm: BaseChatModel, prompt_version: str = "latest",
+                       min_relevance: float | None = None):
     def generate(state: ChatState) -> dict:
-        """Answer the question from the retrieved chunks."""
-        answer = generate_answer(llm, state["question"], state["documents"], state.get("history"))
-        return {"answer": answer}
+        """Answer from the chunks as a RagAnswer, then check its citations.
+
+        Weak context → "I don't know" WITHOUT calling the LLM: a model handed passages
+        tends to answer from them even when they are off-topic.
+        """
+        documents = state["documents"]
+        if context_is_weak(documents, min_relevance):
+            return {"answer": NO_ANSWER, "answerable": False, "citations": []}
+        result = generate_answer(llm, state["question"], documents, state.get("history"),
+                                 prompt_version)
+        return {"answer": result.answer, "answerable": result.answerable,
+                "citations": check_citations(result, documents)}
 
     return generate
 

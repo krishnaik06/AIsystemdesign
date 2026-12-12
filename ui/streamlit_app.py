@@ -22,6 +22,8 @@ import streamlit as st  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
 from app.config import Settings, get_settings  # noqa: E402
+from app.generation.prompts import load_prompt, versions  # noqa: E402
+from app.generation.streaming import stream_graph  # noqa: E402
 from app.graph.builder import graph_from_store  # noqa: E402
 from app.ingestion.loaders import SUPPORTED  # noqa: E402
 from app.ingestion.metadata import source_label  # noqa: E402
@@ -56,12 +58,22 @@ st.markdown(
                    display: inline-block; }}
   .meta         {{ color: #9E9B95; font-size: .9rem; margin-top: .4rem; }}
   .kb-file      {{ font-size: .9rem; margin: .15rem 0; }}
+  .quote        {{ color: #B9B6B0; font-size: .9rem; margin: 0 0 .35rem 1.6rem; }}
 </style>
 """,
     unsafe_allow_html=True,
 )
 
 USER_AVATAR = ":material/person:"
+# What the app does next, once a step has finished (shown while the answer streams).
+NEXT_STEP = {"transform": "🔎 Searching the documents…", "retrieve": "⚖️ Ranking the passages…",
+             "rerank": "✍️ Writing the answer…"}
+
+
+def next_step(node: str, update: dict) -> str:
+    if node == "route":
+        return "💬 Replying…" if update.get("route") == "chat" else "🔎 Searching the documents…"
+    return NEXT_STEP.get(node, "")
 BOT_AVATAR = ":material/smart_toy:"
 
 
@@ -75,11 +87,13 @@ def get_store():
 
 
 @st.cache_resource
-def get_graph(retrieval_mode: str, reranker: str, query_transform: str, parent_context: bool):
-    """One graph per combination of the retrieval options picked in the sidebar."""
+def get_graph(retrieval_mode: str, reranker: str, query_transform: str, parent_context: bool,
+              rag_prompt_version: str):
+    """One graph per combination of the options picked in the sidebar."""
     chosen = settings.model_copy(update={
         "retrieval_mode": retrieval_mode, "reranker": reranker,
         "query_transform": query_transform, "parent_context": parent_context,
+        "rag_prompt_version": rag_prompt_version,
     })
     return graph_from_store(get_store(), get_llm(chosen), chosen)
 
@@ -116,21 +130,47 @@ def show_user(content: str) -> None:
         st.markdown(bubble, unsafe_allow_html=True)
 
 
-def show_assistant(content: str, seconds: float | None, documents, queries=None) -> None:
-    with st.chat_message("assistant", avatar=BOT_AVATAR):
-        st.markdown(content)
-        if seconds is not None:
-            st.markdown(f'<div class="meta">Response time: {seconds:.2f} seconds</div>',
-                        unsafe_allow_html=True)
-        if queries:  # the query transform changed what was searched for
-            st.caption("🔎 Searched for: " + " · ".join(f"“{q[:120]}”" for q in queries))
-        if documents:  # chat and general answers have no sources
-            with st.container(border=True):
-                st.markdown("**Retrieved Sources**")
-                st.markdown("  \n".join(source_line(i, d) for i, d in enumerate(documents, 1)))
-                with st.expander("Show retrieved text"):
-                    for i, doc in enumerate(documents, 1):
-                        st.caption(f"{source_line(i, doc)}\n\n{doc.page_content[:500]}")
+CHECK = {True: "✓ quote found in the passage", False: "⚠️ quote NOT found in the passage",
+         None: ""}
+
+
+def show_citations(citations: list[dict]) -> None:
+    """Section 5: each cited passage, its quote, and whether the quote is really in it."""
+    for c in citations:
+        st.markdown(f"[{c['passage']}] {c['source']} · {CHECK[c['verified']]}")
+        if c["quote"]:
+            quote = html.escape(c["quote"])  # model output: shown as text, never as HTML
+            st.markdown(f'<div class="quote">“{quote}”</div>', unsafe_allow_html=True)
+
+
+def assistant_body(message: dict) -> None:
+    """Everything inside an assistant message: answer, timing, citations, passages."""
+    documents = message.get("documents")
+    if message.get("answerable") is False:
+        st.caption("⚠️ Not found in the documents")
+    st.markdown(message["content"])
+    if message.get("seconds") is not None:
+        st.markdown(f'<div class="meta">Response time: {message["seconds"]:.2f} seconds'
+                    '</div>', unsafe_allow_html=True)
+    if message.get("queries"):  # the query transform changed what was searched for
+        st.caption("🔎 Searched for: " + " · ".join(f"“{q[:120]}”" for q in message["queries"]))
+    if message.get("citations"):
+        with st.container(border=True):
+            st.markdown("**Cited Sources**")
+            show_citations(message["citations"])
+    if documents:  # chat and general answers have no sources
+        label = (f"All {len(documents)} retrieved passages"
+                 if message.get("answerable", True) else "What was searched")
+        with st.expander(label):
+            for i, doc in enumerate(documents, 1):
+                st.caption(f"{source_line(i, doc)}\n\n{doc.page_content[:500]}")
+
+
+def show_assistant(message: dict) -> None:
+    # One container inside the message box, like the streaming message below: the same
+    # layout in every run, so Streamlit never shows leftovers of the previous run.
+    with st.chat_message("assistant", avatar=BOT_AVATAR), st.container():
+        assistant_body(message)
 
 
 # ---------------------------------------------------------------
@@ -139,7 +179,7 @@ def show_assistant(content: str, seconds: float | None, documents, queries=None)
 st.markdown(
     f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
     'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
-    '<div class="app-subtitle">DocuMind v0.1 · Section 4 — Advanced Retrieval</div></div></div>',
+    '<div class="app-subtitle">DocuMind v0.2 · Section 5 — Generation</div></div></div>',
     unsafe_allow_html=True,
 )
 st.divider()
@@ -234,6 +274,16 @@ with st.sidebar:
                 help="Parent-document retrieval: the LLM sees the section around each hit"),
         }
 
+        # Section 5: which version of prompts/rag_answer.*.yaml writes the answers.
+        st.markdown("**Generation**")
+        prompt_choices = ["latest", *versions("rag_answer")]
+        retrieval["rag_prompt_version"] = st.selectbox(
+            "Answer prompt", prompt_choices,
+            index=prompt_choices.index(settings.rag_prompt_version)
+            if settings.rag_prompt_version in prompt_choices else 0,
+            help="The files in prompts/: compare how each version answers")
+        st.caption(load_prompt("rag_answer", retrieval["rag_prompt_version"]).description)
+
 try:
     graph = get_graph(**retrieval)
 except RuntimeError as error:  # e.g. the cross-encoder extra is not installed
@@ -254,8 +304,7 @@ for message in st.session_state.messages:
     if message["role"] == "user":
         show_user(message["content"])
     else:
-        show_assistant(message["content"], message.get("seconds"), message.get("documents"),
-                       message.get("queries"))
+        show_assistant(message)
 
 if chunks == 0 and not st.session_state.messages:
     st.info(
@@ -269,22 +318,38 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
     st.session_state.messages.append({"role": "user", "content": question})
     show_user(question)
 
-    with st.spinner("Thinking…"):
-        start = time.perf_counter()
-        # START → route → chat  OR  START → route → transform → retrieve → rerank → generate
-        state = {"question": question, "history": history}
-        if search_in:
-            state["filters"] = {"source": search_in}  # only chunks from these files
-        result = graph.invoke(state)
+    # START → route → chat  OR  START → route → transform → retrieve → rerank → generate
+    state = {"question": question, "history": history}
+    if search_in:
+        state["filters"] = {"source": search_in}  # only chunks from these files
+
+    # Stream: show each step, then the answer as it is written (app/generation/streaming.py).
+    start = time.perf_counter()
+    with st.chat_message("assistant", avatar=BOT_AVATAR):
+        live = st.empty()  # the streaming view; the finished message replaces it
+        with live.container():
+            step, text = st.empty(), st.empty()
+            step.caption("Thinking…")
+            for event in stream_graph(graph, state):
+                if event.kind == "step":
+                    step.caption(next_step(event.node, event.data))
+                elif event.kind == "text":
+                    text.markdown(event.data + " ▌")
+                else:
+                    result = event.data
         seconds = time.perf_counter() - start
 
-    reply = {
-        "role": "assistant",
-        "content": result["answer"],
-        "seconds": seconds,
-        "documents": result.get("documents"),
-        # Show the search queries only when the transform changed them.
-        "queries": [] if result.get("queries", [question]) == [question] else result["queries"],
-    }
-    st.session_state.messages.append(reply)
-    show_assistant(reply["content"], reply["seconds"], reply["documents"], reply["queries"])
+        reply = {
+            "role": "assistant",
+            "content": result["answer"],
+            "seconds": seconds,
+            "documents": result.get("documents"),
+            # Show the search queries only when the transform changed them.
+            "queries": ([] if result.get("queries", [question]) == [question]
+                        else result["queries"]),
+            "citations": result.get("citations", []),
+            "answerable": result.get("answerable"),
+        }
+        st.session_state.messages.append(reply)
+        with live.container():  # the same place, so the layout matches the next run
+            assistant_body(reply)

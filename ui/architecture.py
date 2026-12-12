@@ -9,34 +9,35 @@ The LangGraph diagram is drawn from the running graph itself, so it always match
 import streamlit as st
 
 from app.config import Settings
+from app.generation.prompts import load_prompt
 
 GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9E9B95"
 
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 4 · Advanced Retrieval"
-BRANCH = "04-advanced-retrieval"
-PREVIOUS = "03-vector-databases"  # the branch before this one (None: this is the first)
+SECTION = "Section 5 · Generation"
+BRANCH = "05-generation"
+PREVIOUS = "04-advanced-retrieval"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
     ("Files", ".md .txt .pdf\n.docx .html .csv", False),
     ("Loaders", "LOADERS registry\n+ clean text", False),
     ("Chunker", "fixed · recursive\n· markdown", False),
-    ("Context", "optional: title › section\nor an LLM sentence", True),
+    ("Context", "optional: title › section\nor an LLM sentence", False),
     ("Embeddings", "providers/\nembeddings.py", False),
     ("Vector store", "Chroma or Qdrant\nUUID ids", False),
 ]
 QUERY = [
     ("Question", "UI · CLI\n+ history", False),
-    ("Transform", "rewrite · multi-query\n· HyDE · decompose", True),
-    ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", True),
-    ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", True),
-    ("Generator", "prompt +\nChatOpenAI", False),
-    ("Answer", "cites sources\n+ relevance", False),
+    ("Transform", "rewrite · multi-query\n· HyDE · decompose", False),
+    ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", False),
+    ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", False),
+    ("Generator", "versioned prompt file\n→ RagAnswer (JSON)", True),
+    ("Answer", "streamed · quotes checked\n· or \"I don't know\"", True),
 ]
-GOLD_NODES = {"transform", "retrieve", "rerank"}  # LangGraph nodes new or changed here
+GOLD_NODES = {"generate"}  # LangGraph nodes new or changed here
 
 MODULES = [
     ("Settings", "app/config.py", "Every setting, read from .env"),
@@ -50,28 +51,31 @@ MODULES = [
     ("Reranker", "app/retrieval/reranker.py", "RERANKERS: llm · cross-encoder · none"),
     ("Parents", "app/retrieval/parents.py", "Swap each hit for its whole section"),
     ("Filters", "app/retrieval/filters.py", "One filter dict, translated for each database"),
-    ("Generation", "app/generation/", "All prompts, router, chat reply, cited answer"),
-    ("Graph", "app/graph/", "route → transform → retrieve → rerank → generate"),
-    ("Interfaces", "app/cli.py · ui/", "CLI (ask --trace) and this app: the same graph"),
-    ("Experiment", "scripts/compare_retrieval.py", "Hit rate of keywords, vector, hybrid, rerank"),
+    ("Prompt files", "prompts/*.yaml", "Every prompt, one file per version (rag_answer v1, v2)"),
+    ("Prompt loader", "app/generation/prompts.py", "Reads the YAML files into prompt templates"),
+    ("Generator", "app/generation/generator.py", "Router, chat reply, and the RagAnswer schema"),
+    ("Citations", "app/generation/citations.py", "Is each quote really in the passage it cites?"),
+    ("Streaming", "app/generation/streaming.py", "Steps + the answer as it is written (CLI, UI)"),
+    ("Graph", "app/graph/", "generate: weak context → \"I don't know\" with no LLM call"),
+    ("Interfaces", "app/cli.py · ui/", "CLI (ask --trace, prompts) and this app: same graph"),
+    ("Experiments", "scripts/compare_*.py", "Retrieval hit rate; prompt versions side by side"),
 ]
 
 WHATS_DIFFERENT = """
-**Section 3 stored the chunks well; Section 4 finds the RIGHT ones.** Plain vector search
-misses exact terms ("Torstraße 88", "MFA"), synonyms ("PTO" vs "paid leave") and
-multi-part questions. Ingestion and the databases are unchanged (one optional extra).
+**Section 4 found the right chunks; Section 5 turns them into an answer you can trust.**
+Retrieval is unchanged. The `generate` step is rebuilt, and the app becomes **v0.2**.
 
-- **Hybrid search:** vector search + **BM25** keyword search, merged with **Reciprocal Rank
-  Fusion**. `RETRIEVAL_MODE=hybrid` (default) or `vector`.
-- **Reranking:** fetch `FETCH_K=20` candidates, then a reranker keeps the best `TOP_K`.
-  `RERANKER=llm` (OpenAI, default), `cross-encoder` (local model, `uv sync --extra rerank`)
-  or `none`. Sources now show each chunk's relevance score.
-- **Query transformations:** a new `transform` node: follow-ups are rewritten as standalone
-  questions, plus `multi-query`, `hyde` or `decompose` (`QUERY_TRANSFORM`).
-- **Parent documents and contextual chunks:** `PARENT_CONTEXT=true` sends the whole section
-  around each hit; `CONTEXTUAL_CHUNKS=headers|llm` adds a "where am I?" line before embedding.
-- **See and compare:** pick techniques under **Settings** in the sidebar, run
-  `python -m app.cli ask "..." --trace`, or score them all with `scripts/compare_retrieval.py`.
+- **Prompts are files:** every prompt is in `prompts/<name>.<version>.yaml`, not in Python.
+  The answer prompt has two versions: `v1` (Section 1) and `v2`, rebuilt from the four parts
+  of a RAG prompt: role, rules, context, output format. Pick one with `RAG_PROMPT_VERSION`.
+- **Structured answers:** the model returns a `RagAnswer` (Pydantic): `answerable`,
+  `answer`, and `citations` with an exact quote from each passage used.
+- **Checked citations:** each quote is looked up in its passage: ✓ found or ⚠️ not found.
+- **"I don't know":** if even the best chunk scores below `MIN_RELEVANCE`, the app says so
+  without calling the LLM; otherwise the model can set `answerable` to false.
+- **Streaming:** steps, then the answer word by word, in this app and in the CLI.
+- **See and compare:** `python -m app.cli prompts`, the **Answer prompt** picker in the
+  sidebar, and `scripts/compare_prompts.py` to score v1 against v2.
 """
 
 
@@ -139,7 +143,15 @@ def render(settings: Settings, graph) -> None:
     st.markdown("#### The LangGraph flow (drawn from the running app)")
     st.graphviz_chart(langgraph_dot(graph), width="stretch")
     st.caption("Dashed gold arrows: the router chooses one. Small talk and general questions → "
-               "`chat`; company questions → `transform → retrieve → rerank → generate`.")
+               "`chat`; company questions → `transform → retrieve → rerank → generate`. "
+               "Both reply nodes stream their tokens.")
+
+    prompt = load_prompt("rag_answer", settings.rag_prompt_version)
+    st.markdown("#### The answer prompt in use")
+    st.caption(f"`prompts/{prompt.path.name}` · {prompt.description}")
+    with st.expander("Show the prompt: system message, then the conversation, then human"):
+        st.code(prompt.system, language="markdown")
+        st.code(prompt.human, language="markdown")
 
     st.markdown("#### Running with")
     items = config_items(settings)
@@ -154,6 +166,7 @@ def render(settings: Settings, graph) -> None:
 
 
 def config_items(settings: Settings) -> list[tuple[str, str]]:
+    prompt = load_prompt("rag_answer", settings.rag_prompt_version)
     return [
         ("LLM", settings.llm_model),
         ("Embeddings", settings.embedding_model),
@@ -164,4 +177,8 @@ def config_items(settings: Settings) -> list[tuple[str, str]]:
         ("Query transform", settings.query_transform),
         ("Candidates → top-k", f"{settings.fetch_k} → {settings.top_k}"),
         ("Parent context", "on" if settings.parent_context else "off"),
+        ("Answer prompt", f"rag_answer {prompt.version}"),
+        ("Answer format", "RagAnswer JSON · streamed"),
+        ("\"I don't know\" below",
+         f"relevance {settings.min_relevance:g}" if settings.reranker == "llm" else "LLM decides"),
     ]

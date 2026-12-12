@@ -1,15 +1,20 @@
 """Every LLM call in DocuMind: one small function each, built as prompt | llm | parser."""
 
+import re
 from typing import Literal
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.utils.json import parse_json_markdown
+from pydantic import BaseModel, Field, ValidationError
 
-from app.generation.prompts import CHAT_PROMPT, RAG_PROMPT, ROUTER_PROMPT, format_context
+from app.generation.prompts import CHAT_PROMPT, ROUTER_PROMPT, format_context, get_prompt
 
 HISTORY_LIMIT = 10  # only the last 10 messages go into the prompt (keeps prompts small)
+NO_ANSWER = "I don't know based on the documents."
 
 Route = Literal["documents", "chat"]
 
@@ -34,14 +39,62 @@ def chat_reply(llm: BaseChatModel, question: str, history: list[BaseMessage] | N
     return chain.invoke({"question": question, "history": recent(history)})
 
 
+# ---------------------------------------------------------------
+# The cited answer (Section 5): a structured object, not free text
+# ---------------------------------------------------------------
+class Citation(BaseModel):
+    passage: int = Field(description="The number of the context passage, e.g. 2 for [2]")
+    quote: str = Field(description="A short quote copied exactly from that passage")
+
+
+class RagAnswer(BaseModel):
+    """An answer to a question about the company documents."""
+
+    # Field order matters: the model writes them in this order. Deciding "answerable"
+    # first makes it commit to whether the context has the answer before writing one.
+    answerable: bool = Field(
+        description="True if the context answers the question fully or partly")
+    answer: str = Field(
+        description=f"The answer in Markdown, citing passages like [1]. If not answerable: "
+                    f"{NO_ANSWER!r}")
+    citations: list[Citation] = Field(description="One entry for each passage used")
+
+
+def answer_chain(llm: BaseChatModel, prompt) -> Runnable:
+    """prompt → model → RagAnswer.
+
+    OpenAI models support structured output: the API itself guarantees JSON that fits
+    RagAnswer's schema. Models without it (and the fake models in the tests) get a
+    lenient parser instead: JSON if the reply is JSON, otherwise the reply as plain text.
+    """
+    try:
+        return prompt | llm.with_structured_output(RagAnswer, method="json_schema")
+    except NotImplementedError:
+        return prompt | llm | StrOutputParser() | RunnableLambda(parse_answer)
+
+
+def parse_answer(text: str) -> RagAnswer:
+    """Read a reply that should be RagAnswer JSON; plain text still becomes a RagAnswer."""
+    try:
+        return RagAnswer.model_validate(parse_json_markdown(text))
+    except (ValueError, ValidationError):  # not JSON: keep the text, find the [n] markers
+        numbers = dict.fromkeys(int(n) for n in re.findall(r"\[(\d+)\]", text))
+        return RagAnswer(
+            answerable=not text.strip().startswith(NO_ANSWER[:12]),  # "I don't know"
+            answer=text,
+            citations=[Citation(passage=n, quote="") for n in numbers],
+        )
+
+
 def generate_answer(
     llm: BaseChatModel,
     question: str,
     documents: list[Document],
     history: list[BaseMessage] | None = None,
-) -> str:
-    """Answer from the numbered context chunks, citing them."""
-    chain = RAG_PROMPT | llm | StrOutputParser()  # prompt → model → plain string
+    prompt_version: str = "latest",
+) -> RagAnswer:
+    """Answer from the numbered context chunks, with citations (prompts/rag_answer.*.yaml)."""
+    chain = answer_chain(llm, get_prompt("rag_answer", prompt_version))
     return chain.invoke(
         {"context": format_context(documents), "question": question, "history": recent(history)}
     )

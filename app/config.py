@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     query_transform: Literal["none", "rewrite", "multi-query", "hyde", "decompose"] = "rewrite"
     parent_context: bool = False  # send the whole section around each hit, not just the chunk
 
+    # ---- Generation ----
+    # Which prompts/rag_answer.<version>.yaml writes the answers: "latest", "v1", "v2"...
+    rag_prompt_version: str = "latest"
+    # With RERANKER=llm: if even the best chunk scores below this (0-10), reply
+    # "I don't know" without asking the LLM to answer.
+    min_relevance: float = 3.0
+
 
 @lru_cache
 def get_settings() -> Settings:

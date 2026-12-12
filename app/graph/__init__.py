@@ -5,8 +5,10 @@ The chatbot's flow, built with LangGraph.
     nodes.py    one function per step
     builder.py  wires the steps into a graph
 
-v0.1 flow:
+v0.2 flow (Section 5):
 
-    START → route ─┬─ "chat" ─────► chat ─────────────────► END
-                   └─ "documents" ─► retrieve → generate ──► END
+    START → route ─┬─ "chat" ─────► chat ──────────────────────────────────────► END
+                   └─ "documents" ─► transform → retrieve → rerank → generate ──► END
+
+generate returns a structured, checked answer; both chat and generate stream tokens.
 """

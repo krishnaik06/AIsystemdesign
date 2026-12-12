@@ -7,6 +7,7 @@ DocuMind command line.
     uv run python -m app.cli chat             interactive chat
     uv run python -m app.cli stats            what's in the vector store
     uv run python -m app.cli reset            delete everything in the vector store
+    uv run python -m app.cli prompts [NAME]   list the prompt files, or show one
 
     ask and chat can search only part of the knowledge base:
     uv run python -m app.cli ask "Who manages Berlin?" --source northwind_offices.csv
@@ -16,6 +17,10 @@ DocuMind command line.
     uv run python -m app.cli ask "How much PTO do I get?" --trace
     uv run python -m app.cli ask "How much PTO do I get?" --trace --mode vector --reranker none
     uv run python -m app.cli ask "Laptop policy and who to call if stolen?" --transform decompose
+
+    Section 5: answers stream in, with checked citations. Compare prompt versions:
+    uv run python -m app.cli prompts rag_answer --version v2
+    uv run python -m app.cli ask "What's the dress code?" --prompt v1
 """
 
 import argparse
@@ -24,11 +29,23 @@ import sys
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import ROOT, get_settings
+from app.generation.prompts import PROMPT_DIR, load_prompt, versions
+from app.generation.streaming import stream_graph
 from app.graph.builder import create_graph
 from app.ingestion.metadata import source_label
 from app.ingestion.pipeline import chunk_path, ingest
 from app.providers.embeddings import get_embeddings
 from app.providers.vectorstore import clear_vector_store, get_vector_store, stored_metadatas
+
+
+def format_citations(citations: list[dict]) -> str:
+    """One line per citation, with the check: ✓ quote found in the passage, ⚠ not found."""
+    marks = {True: "✓", False: "⚠ quote not found in the passage:", None: ""}
+    return "\n".join(
+        f"  [{c['passage']}] {c['source']}  {marks[c['verified']]}"
+        + (f" “{c['quote']}”" if c["quote"] else "")
+        for c in citations
+    )
 
 
 def format_sources(documents) -> str:
@@ -77,6 +94,11 @@ def print_step(node: str, update: dict) -> None:
             score = doc.metadata.get("rerank_score")
             print(f"               · {source_label(doc.metadata)}"
                   + (f"  (relevance {score:g})" if score is not None else ""))
+    elif node == "generate":
+        citations = update.get("citations", [])
+        verified = sum(c["verified"] is True for c in citations)
+        print(f"  generate   → answerable: {update.get('answerable')}, "
+              f"{len(citations)} citations ({verified} quotes verified)")
 
 
 def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False) -> str:
@@ -85,18 +107,27 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False) 
     state = {"question": question, "history": history or []}
     if filters:
         state["filters"] = filters  # search only chunks with this metadata
-    if trace:  # run node by node, printing each node's output as it happens
-        result = dict(state)
+    if trace:
         print("\n🔍 Trace")
-        for step in graph.stream(state, stream_mode="updates"):
-            for node, update in step.items():
-                print_step(node, update)
-                result.update(update)
-    else:
-        result = graph.invoke(state)
-    print(f"\n🤖 {result['answer']}")
+    shown = ""  # the part of the reply already printed
+    for event in stream_graph(graph, state):  # steps and tokens, as they happen
+        if event.kind == "step" and trace and event.node != "generate":
+            print_step(event.node, event.data)
+        elif event.kind == "text" and event.data.startswith(shown):
+            print(("\n🤖 " if not shown else "") + event.data[len(shown):], end="", flush=True)
+            shown = event.data
+        elif event.kind == "done":
+            result = event.data
+    if not shown:  # nothing streamed (e.g. "I don't know" without an LLM call)
+        print(f"\n🤖 {result['answer']}", end="")
+    print()
+    if trace and result.get("route") == "documents":
+        print_step("generate", result)
+    if result.get("citations"):
+        print(f"\n📌 Cited:\n{format_citations(result['citations'])}")
     if result.get("documents"):  # chat and general answers have no sources
-        print(f"\n📚 Sources:\n{format_sources(result['documents'])}")
+        title = "Sources" if result.get("answerable", True) else "Searched (no answer found)"
+        print(f"\n📚 {title}:\n{format_sources(result['documents'])}")
     return result["answer"]
 
 
@@ -128,6 +159,24 @@ def cmd_reset() -> None:
     print(f"🗑️  {settings.vector_store} collection '{settings.collection_name}' emptied")
 
 
+def cmd_prompts(name: str | None, version: str) -> None:
+    """List every prompt file, or print one: no API key needed."""
+    if name is None:
+        names = sorted({p.name.split(".")[0] for p in PROMPT_DIR.glob("*.yaml")})
+        print(f"Prompts in {PROMPT_DIR}:")
+        for n in names:
+            print(f"  {n:12} {', '.join(versions(n)):10} {load_prompt(n).description}")
+        print("\nShow one:  uv run python -m app.cli prompts rag_answer --version v1")
+        return
+    prompt = load_prompt(name, version)
+    print(f"── {prompt.path.name} · {prompt.description}\n")
+    print(f"Changes:\n{prompt.changes}\n")
+    print(f"[system]\n{prompt.system}\n")
+    if prompt.history:
+        print("[history]  … the conversation so far …\n")
+    print(f"[human]\n{prompt.human}")
+
+
 def filters_from(args) -> dict:
     """--source / --file-type flags → the neutral filter dict used by the graph."""
     filters = {}
@@ -150,14 +199,17 @@ def add_retrieval_flags(parser) -> None:
     parser.add_argument("--transform", help="QUERY_TRANSFORM",
                         choices=["none", "rewrite", "multi-query", "hyde", "decompose"])
     parser.add_argument("--parents", action="store_true", help="PARENT_CONTEXT=true")
+    parser.add_argument("--prompt", help="RAG_PROMPT_VERSION, e.g. v1")
     parser.add_argument("--trace", action="store_true", help="print what each step did")
 
 
 def settings_from(args):
-    """The settings from .env, with any --mode / --reranker / --transform / --parents applied."""
+    """The settings from .env, with any --mode / --reranker / --transform / --parents /
+    --prompt applied."""
     overrides = {key: value for key, value in [
         ("retrieval_mode", args.mode), ("reranker", args.reranker),
         ("query_transform", args.transform), ("parent_context", args.parents or None),
+        ("rag_prompt_version", args.prompt),
     ] if value is not None}
     return get_settings().model_copy(update=overrides)
 
@@ -181,6 +233,9 @@ def main() -> None:
     add_retrieval_flags(chat_parser)
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
+    prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
+    prompts_parser.add_argument("name", nargs="?", help="e.g. rag_answer")
+    prompts_parser.add_argument("--version", default="latest", help="e.g. v1 (default: latest)")
 
     args = parser.parse_args()
     if args.command == "ingest":
@@ -196,6 +251,8 @@ def main() -> None:
         cmd_stats()
     elif args.command == "reset":
         cmd_reset()
+    elif args.command == "prompts":
+        cmd_prompts(args.name, args.version)
 
 
 if __name__ == "__main__":
