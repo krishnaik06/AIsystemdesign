@@ -15,49 +15,54 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 1 · Basic RAG"
-BRANCH = "01-basic-rag"
-PREVIOUS = None  # the branch before this one (None: this is the first)
+SECTION = "Section 2 · Ingestion Pipeline"
+BRANCH = "02-ingestion"
+PREVIOUS = "01-basic-rag"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md · .txt · .pdf", True),
-    ("Loaders", "ingestion/loaders.py", True),
-    ("Chunker", "recursive · 800 / 150", True),
-    ("Embeddings", "providers/embeddings.py", True),
-    ("Vector store", "Chroma (folder)", True),
+    ("Files", ".md .txt .pdf .docx .html .csv", True),
+    ("Loaders", "LOADERS registry · clean text", True),
+    ("Chunker", "fixed · recursive · markdown", True),
+    ("Metadata", "page · row · section · ingested_at", True),
+    ("Embeddings", "providers/embeddings.py", False),
+    ("Vector store", "Chroma (folder)", False),
 ]
 QUERY = [
-    ("Question", "UI · CLI + history", True),
-    ("LangGraph", "graph/builder.py", True),
-    ("Retriever", "top-k similarity", True),
-    ("Generator", "prompt + ChatOpenAI", True),
-    ("Answer", "+ cited sources", True),
+    ("Question", "UI · CLI + history", False),
+    ("LangGraph", "graph/builder.py", False),
+    ("Retriever", "top-k similarity", False),
+    ("Generator", "prompt + ChatOpenAI", False),
+    ("Answer", "cites file · page · row · section", True),
 ]
 
 MODULES = [
     ("Settings", "app/config.py", "Every setting, read from .env"),
     ("Providers", "app/providers/", "One factory per service: LLM, embeddings, vector store"),
-    ("Ingestion", "app/ingestion/", "Load files → chunk → store with stable ids"),
+    ("Loaders", "app/ingestion/loaders.py", "One loader per file type (LOADERS registry)"),
+    ("Chunker", "app/ingestion/chunker.py", "Three strategies (STRATEGIES registry)"),
+    ("Metadata", "app/ingestion/metadata.py", "source_label(): the citation shown to users"),
+    ("Pipeline", "app/ingestion/pipeline.py", "Load → chunk → store with stable ids"),
     ("Retrieval", "app/retrieval/retriever.py", "Find the top-k chunks for a question"),
     ("Generation", "app/generation/", "Prompts, router, chat reply, cited answer"),
     ("Graph", "app/graph/", "LangGraph: state, nodes, builder"),
-    ("Interfaces", "app/cli.py · ui/", "CLI and this Streamlit app: both call the same graph"),
+    ("Interfaces", "app/cli.py · ui/", "CLI (+ inspect) and this app: both call the same graph"),
+    ("Experiment", "scripts/compare_chunking.py", "Which chunking strategy retrieves best?"),
 ]
 
 WHATS_DIFFERENT = """
-**This is the starting point**: the first complete, working version of DocuMind (v0.1).
+**Section 1 answered questions; Section 2 makes sure the documents go in well.**
+Only the ingestion side changed: the question flow and the LangGraph graph are the same.
 
-- **A full RAG pipeline:** load → chunk → embed → store, then retrieve → generate a cited answer.
-- **A LangGraph flow with a router:** company questions go to `retrieve → generate`;
-  small talk **and general questions** (coding, definitions, writing) go to `chat`.
-- **Memory of the conversation:** the last 10 messages go into every prompt.
-- **Two front ends, one brain:** the CLI and this UI call the same graph.
-- **Tested offline:** fake models, no API key needed.
-
-**Updates since the first release:** the router also sends *general* questions to the chat
-node, which answers them from the model's own knowledge (company facts still come only from
-the documents), and this Architecture view was added.
+- **More file types:** `.docx`, `.html` and `.csv` join `.md`, `.txt` and `.pdf`, through a
+  `LOADERS` registry (one function per type). Tables become Markdown, HTML is cleaned.
+- **Three chunking strategies:** `fixed`, `recursive` and `markdown` (split by headings),
+  chosen with `CHUNK_STRATEGY` in `.env`. Default: `markdown`.
+- **Richer metadata on every chunk:** file type, title, page, row, section, `ingested_at`.
+- **Better citations:** answers cite *northwind_handbook.md — Leave > Annual leave*
+  or *northwind_offices.csv — Row 2* instead of just the file name.
+- **Tools to look inside:** `python -m app.cli inspect <file>` shows the chunks, and
+  `scripts/compare_chunking.py` scores the strategies on test questions.
 """
 
 
@@ -141,6 +146,7 @@ def config_items(settings: Settings) -> list[tuple[str, str]]:
     return [
         ("LLM", settings.llm_model),
         ("Embeddings", settings.embedding_model),
+        ("Chunking", settings.chunk_strategy),
         ("Chunk size / overlap", f"{settings.chunk_size} / {settings.chunk_overlap}"),
         ("Top-k", str(settings.top_k)),
     ]
