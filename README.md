@@ -16,8 +16,8 @@ The course is **one project that grows branch by branch**. We build a **working 
 then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ──► ...
-         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ──► ...
+         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API
          (v0.1)                                                                                      (v0.2)
 ```
 
@@ -30,7 +30,8 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 4 | `04-advanced-retrieval` | Hybrid search (BM25 + vectors, RRF), reranking (LLM or local cross-encoder), query transformations (rewrite, multi-query, HyDE, decompose), parent-document and contextual retrieval, a retrieval experiment | Why pure vector search misses things; two-stage retrieval; measuring retrieval |
 | 5 | `05-generation` | Prompts as versioned files, structured answers (Pydantic) with checked citations, "I don't know" when the context is weak, streaming in the CLI and UI, a prompt experiment. Tag `v0.2` | Prompt anatomy for RAG; structured output; streaming |
 | 6 | `06-api` | FastAPI: `POST /chat` and streaming `POST /chat/stream` (SSE), document upload with background jobs, health checks, one error shape, an optional API key | Designing an API for AI apps: streaming vs polling, schemas, dependency injection, errors |
-| 7 | `07-chat-ui` *(coming)* | The Streamlit app talks to the API instead of importing the code | Keeping the UI thin |
+| 7 | `07-chat-ui` | The Streamlit app becomes a client of the API: streamed answers and uploads over HTTP, menus from `GET /info`, per-request retrieval options, clear errors when the API is down | Keeping the UI thin: one backend, many clients |
+| 8 | `08-memory` *(coming)* | Conversations kept on the server, follow-ups rewritten into standalone questions, long histories summarized. Tag `v0.3` | Short- vs long-term memory, context engineering |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.3 … v1.0 |
 
 ### Getting the code
@@ -56,10 +57,11 @@ Check out each branch in order. After **every** checkout, run `uv sync`: each se
 | 4 · Retrieval | `git checkout 04-advanced-retrieval` | `uv sync` · copy the new **Retrieval** block from `.env.example` into `.env` | [sections/04-advanced-retrieval/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/04-advanced-retrieval/sections/04-advanced-retrieval/README.md) |
 | 5 · Generation | `git checkout 05-generation` | `uv sync` · copy the new **Generation** block from `.env.example` into `.env` | [sections/05-generation/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/05-generation/sections/05-generation/README.md) |
 | 6 · API | `git checkout 06-api` | `uv sync` · copy the new **API** block from `.env.example` into `.env` · `uv run python -m app.cli serve` | [sections/06-api/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/06-api/sections/06-api/README.md) |
+| 7 · Chat UI | `git checkout 07-chat-ui` | `uv sync` · start the API: `uv run python -m app.cli serve` · then, in a second terminal, `uv run streamlit run ui/streamlit_app.py` | [sections/07-chat-ui/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/07-chat-ui/sections/07-chat-ui/README.md) |
 
 **Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
 chunks stored by the previous section don't match the new ones. `reset` empties the vector store
-first, so old and new chunks don't sit side by side. (Sections 4, 5 and 6 keep the same chunks, so no
+first, so old and new chunks don't sit side by side. (Sections 4 to 7 keep the same chunks, so no
 reset is needed, unless you switch on `CONTEXTUAL_CHUNKS`.)
 
 **Releases** are tags: `git checkout v0.2` gives you the app exactly as it was at the end of
@@ -78,6 +80,7 @@ git diff 02-ingestion 03-vector-databases -- app/        # the next step
 git diff 03-vector-databases 04-advanced-retrieval -- app/
 git diff 04-advanced-retrieval 05-generation -- app/ prompts/
 git diff 05-generation 06-api -- app/
+git diff 06-api 07-chat-ui -- ui/ app/api/
 ```
 
 ### Tips
@@ -85,8 +88,8 @@ git diff 05-generation 06-api -- app/
 | Situation | Command |
 |---|---|
 | Which branch am I on? | `git branch --show-current` |
-| Get the latest version of a section | `git checkout 06-api && git pull` |
-| `git checkout` says *"pathspec '06-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
+| Get the latest version of a section | `git checkout 07-chat-ui && git pull` |
+| `git checkout` says *"pathspec '07-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
 | Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
 | Try your own changes without touching the course branch | `git checkout -b my-03 03-vector-databases` |
@@ -106,11 +109,12 @@ git diff 05-generation 06-api -- app/
 │   ├── 03-vector-databases/
 │   ├── 04-advanced-retrieval/
 │   ├── 05-generation/
-│   └── 06-api/
+│   ├── 06-api/
+│   └── 07-chat-ui/
 ├── app/                 ← the DocuMind application (grows every section)
 │   └── api/             ← the HTTP API: FastAPI routes, schemas, services (from 06)
 ├── prompts/             ← every prompt as a versioned YAML file (from 05)
-├── ui/                  ← the Streamlit chat app
+├── ui/                  ← the Streamlit chat app (from 07: a client of the API, ui/client.py)
 ├── tests/               ← automated tests (run offline with fake models, no API key)
 ├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
@@ -149,6 +153,7 @@ Then chat with your documents, in the browser or the terminal:
 
 ```bash
 uv run streamlit run ui/streamlit_app.py        # browser UI → click "Process Documents"
+                                                # (from 07 the UI calls the API: start `serve` first)
 
 uv run python -m app.cli ingest                 # or: documents → chunks → vectors
 uv run python -m app.cli chat                   #     and ask questions in the terminal
@@ -182,6 +187,7 @@ flowchart LR
 | Retrieve | `app/retrieval/` | Find the right chunks: vector or hybrid (BM25) search, then rerank (from 04) |
 | Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer (from 05: versioned prompt files → a structured answer with checked citations, streamed) |
 | Serve | `app/api/` | (from 06) FastAPI: `/chat`, streamed `/chat/stream`, `/documents` uploads, `/health` |
+| UI | `ui/` | (from 07) A thin client: every click is an HTTP call to the API (`ui/client.py`) |
 | Orchestrate | `app/graph/` | A LangGraph graph: `route` → small talk and general questions (`chat`) or `retrieve → generate` (from 04: `transform → retrieve → rerank → generate`) |
 
 ### The two design patterns used everywhere
