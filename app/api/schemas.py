@@ -15,7 +15,7 @@ other teams) depend on it, so add fields freely but rename or remove them with c
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ---------------------------------------------------------------
@@ -31,8 +31,8 @@ class Message(BaseModel):
 class Filters(BaseModel):
     """Search only part of the knowledge base (Section 3). Empty = search everything."""
 
-    source: list[str] | None = Field(None, examples=[["northwind_handbook.md"]])
-    file_type: list[str] | None = Field(None, examples=[["pdf", "docx"]])
+    source: list[str] | None = Field(None, examples=[["northwind_employee_handbook.md"]])
+    file_type: list[str] | None = Field(None, examples=[["md"]])
 
     def as_dict(self) -> dict:
         """The neutral filter dict the graph understands (app/retrieval/filters.py)."""
@@ -45,6 +45,13 @@ class ChatRequest(BaseModel):
     (Section 8 stores conversations on the server instead.)
     """
 
+    # The body /docs pre-fills under "Try it out". Without it, Swagger builds one from
+    # every field's example, filters included, and those filters match nothing:
+    # every question would come back "I don't know".
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"message": "How many days of PTO?"}]}
+    )
+
     message: str = Field(min_length=1, max_length=4_000, examples=["How many days of PTO?"])
     history: list[Message] = Field(default_factory=list, max_length=50)
     filters: Filters | None = None
@@ -52,7 +59,7 @@ class ChatRequest(BaseModel):
 
 class CitationOut(BaseModel):
     passage: int = Field(description="Which source the quote comes from: sources[passage-1]")
-    source: str = Field(examples=["northwind_handbook.md — Leave > Annual leave"])
+    source: str = Field(examples=["northwind_employee_handbook.md — Leave > Annual leave"])
     quote: str
     verified: bool | None = Field(description="True: the quote is in the passage. "
                                               "False: it is not. None: no quote given")
@@ -62,8 +69,8 @@ class SourceOut(BaseModel):
     """One passage the answer was written from."""
 
     number: int = Field(description="The [n] used in the answer and in citations")
-    source: str = Field(examples=["northwind_handbook.md"])
-    label: str = Field(examples=["northwind_handbook.md — Leave > Annual leave"])
+    source: str = Field(examples=["northwind_employee_handbook.md"])
+    label: str = Field(examples=["northwind_employee_handbook.md — Leave > Annual leave"])
     section: str | None = None
     page: int | None = Field(None, description="1-based page number (PDF)")
 

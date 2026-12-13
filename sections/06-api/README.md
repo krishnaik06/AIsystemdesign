@@ -326,6 +326,15 @@ uv run python -m app.cli serve
 #   → open http://localhost:8000/docs, click POST /chat → "Try it out"
 ```
 
+> **Two servers, two ports.** The API runs on **8000**; the Streamlit app (`streamlit run ...`)
+> runs on **8501** and is a separate process. `localhost:8501/docs` just shows the chat page
+> again, because Streamlit answers every path with its app. The API docs are on port 8000 only.
+> (Section 7 makes the Streamlit UI call this API.)
+
+> **"I don't know" with `sources: []` in /docs?** Look at the `filters` in the body you sent.
+> A `source` name that isn't stored (check `GET /documents`) or a `file_type` that doesn't match
+> filters out every chunk. Leave `filters` out to search everything.
+
 In a second terminal:
 
 ```bash

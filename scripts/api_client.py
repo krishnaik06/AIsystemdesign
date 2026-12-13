@@ -9,7 +9,7 @@ Then:
 
     uv run python scripts/api_client.py ask "How many days of PTO do I get?"
     uv run python scripts/api_client.py ask "How many days of PTO do I get?" --wait
-    uv run python scripts/api_client.py upload data/sample/northwind_handbook.md
+    uv run python scripts/api_client.py upload data/sample/northwind_employee_handbook.md
     uv run python scripts/api_client.py documents
 
 `ask` reads the Server-Sent Events from POST /chat/stream and prints each piece of text

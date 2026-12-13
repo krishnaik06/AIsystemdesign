@@ -303,3 +303,14 @@ def test_the_module_app_has_every_endpoint():
     # importing app.api.main builds the app but not the services: no API key needed
     assert set(module_app.openapi()["paths"]) == {
         "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}"}
+
+
+def test_docs_example_body_has_no_filters(api_settings):
+    """
+    "Try it out" on /docs sends the schema's example body. It must be just a message:
+    example filters (a made-up file name) would filter out every chunk, and the answer
+    would always be "I don't know".
+    """
+    client = make_client(api_settings, ["unused"])
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["ChatRequest"]
+    assert schema["examples"] == [{"message": "How many days of PTO?"}]
