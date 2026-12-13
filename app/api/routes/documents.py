@@ -2,6 +2,7 @@
 POST /documents        upload files; ingestion runs in the background → 202 + a job
 GET  /jobs/{job_id}    poll the job: queued → running → done (or failed)
 GET  /documents        what's in the knowledge base
+DELETE /documents      empty the knowledge base (Section 7: the UI's "Clear" button)
 
 Ingesting can take minutes (many pages, CONTEXTUAL_CHUNKS=llm). A request that long
 hits client and proxy timeouts, so the upload answers at once with 202 Accepted and a
@@ -11,7 +12,7 @@ job id, and the client polls. Chat streams (seconds, one answer); upload polls
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, File, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Response, UploadFile
 
 from app.api.deps import DocumentServiceDep
 from app.api.schemas import DocumentList, ErrorResponse, Job
@@ -49,3 +50,10 @@ def get_job(job_id: str, service: DocumentServiceDep) -> Job:
 def list_documents(service: DocumentServiceDep) -> DocumentList:
     """Every file in the vector store, with its number of chunks."""
     return service.list_documents()
+
+
+@router.delete("/documents", status_code=204)
+def clear_documents(service: DocumentServiceDep) -> Response:
+    """Delete every chunk from the vector store. 204: done, nothing to send back."""
+    service.clear()
+    return Response(status_code=204)

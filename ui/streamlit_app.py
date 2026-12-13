@@ -1,10 +1,13 @@
 """
 DocuMind: Enterprise AI Knowledge Assistant (chat UI).
 
-Run:  uv run streamlit run ui/streamlit_app.py
+Run, in two terminals:
+    uv run python -m app.cli serve               # 1. the API, on port 8000
+    uv run streamlit run ui/streamlit_app.py     # 2. this app, on port 8501
 
-The UI is deliberately THIN: it only collects input and shows output.
-All the real work happens in app/ (the same code the CLI uses).
+Section 7: the UI is a CLIENT of the API. It imports nothing from app/: every answer,
+upload and setting comes over HTTP through ui/client.py. It only collects input and
+shows output; all the real work happens behind the API.
 Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
@@ -12,40 +15,23 @@ import base64
 import html
 import sys
 import time
-import typing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # make "app" importable when Streamlit runs this file
+sys.path.insert(0, str(ROOT))  # make "ui" importable when Streamlit runs this file
 
 import streamlit as st  # noqa: E402
-from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
-from app.config import Settings, get_settings  # noqa: E402
-from app.generation.prompts import load_prompt, versions  # noqa: E402
-from app.generation.streaming import stream_graph  # noqa: E402
-from app.graph.builder import graph_from_store  # noqa: E402
-from app.ingestion.loaders import SUPPORTED  # noqa: E402
-from app.ingestion.metadata import source_label  # noqa: E402
-from app.ingestion.pipeline import ingest  # noqa: E402
-from app.providers.embeddings import get_embeddings  # noqa: E402
-from app.providers.llm import get_llm  # noqa: E402
-from app.providers.vectorstore import (  # noqa: E402
-    clear_vector_store,
-    get_vector_store,
-    stored_metadatas,
-)
+from ui import client as api  # noqa: E402
 from ui.architecture import render as render_architecture  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
-UPLOAD_DIR = ROOT / "storage" / "uploads"
 LOGO = ROOT / "ui" / "assets" / "logo.png"
 GOLD = "#D4A537"
 
 st.set_page_config(page_title="DocuMind · Knowledge Assistant", page_icon=str(LOGO), layout="wide")
 st.logo(str(LOGO), size="large")  # top of the sidebar
 LOGO_B64 = base64.b64encode(LOGO.read_bytes()).decode()  # for the logo next to the title
-settings = get_settings()
 
 st.markdown(
     f"""
@@ -65,62 +51,37 @@ st.markdown(
 )
 
 USER_AVATAR = ":material/person:"
+BOT_AVATAR = ":material/smart_toy:"
 # What the app does next, once a step has finished (shown while the answer streams).
 NEXT_STEP = {"transform": "🔎 Searching the documents…", "retrieve": "⚖️ Ranking the passages…",
              "rerank": "✍️ Writing the answer…"}
+RETRIEVAL_FIELDS = ("retrieval_mode", "reranker", "query_transform")
 
 
-def next_step(node: str, update: dict) -> str:
+def next_step(node: str, step: dict) -> str:
+    """step = the data of a "step" event: {"node": "route", "route": "chat"}."""
     if node == "route":
-        return "💬 Replying…" if update.get("route") == "chat" else "🔎 Searching the documents…"
+        return "💬 Replying…" if step.get("route") == "chat" else "🔎 Searching the documents…"
     return NEXT_STEP.get(node, "")
-BOT_AVATAR = ":material/smart_toy:"
 
 
 # ---------------------------------------------------------------
-# Build the components ONCE and reuse them across reruns
-# (Streamlit re-runs this whole script on every click).
+# One API client, reused across reruns (Streamlit re-runs this script on every click).
 # ---------------------------------------------------------------
 @st.cache_resource
-def get_store():
-    return get_vector_store(settings, get_embeddings(settings))
+def get_client() -> api.DocuMindClient:
+    return api.connect()
 
 
-@st.cache_resource
-def get_graph(retrieval_mode: str, reranker: str, query_transform: str, parent_context: bool,
-              rag_prompt_version: str):
-    """One graph per combination of the options picked in the sidebar."""
-    chosen = settings.model_copy(update={
-        "retrieval_mode": retrieval_mode, "reranker": reranker,
-        "query_transform": query_transform, "parent_context": parent_context,
-        "rag_prompt_version": rag_prompt_version,
-    })
-    return graph_from_store(get_store(), get_llm(chosen), chosen)
+def to_history(messages: list[dict]) -> list[dict]:
+    """The chat on screen → the history the API expects. Error notes are not sent."""
+    return [{"role": m["role"], "content": m["content"]} for m in messages if not m.get("error")]
 
 
-def options(field: str) -> list[str]:
-    """The allowed values of a Literal setting, e.g. ["vector", "hybrid"]."""
-    return list(typing.get_args(Settings.model_fields[field].annotation))
-
-
-def knowledge_base(vector_store) -> tuple[int, list[str]]:
-    """(number of chunks, sorted list of file names) currently in the vector store."""
-    metadatas = stored_metadatas(vector_store)
-    return len(metadatas), sorted({m.get("source", "unknown") for m in metadatas})
-
-
-def to_history(messages: list[dict]) -> list:
-    """Turn the chat shown on screen into LangChain messages for the LLM."""
-    return [
-        HumanMessage(m["content"]) if m["role"] == "user" else AIMessage(m["content"])
-        for m in messages
-    ]
-
-
-def source_line(i: int, doc) -> str:
-    score = doc.metadata.get("rerank_score")  # set by the reranker (Section 4)
-    relevance = f" · relevance {score:g}" if score is not None else ""
-    return f"[{i}] {source_label(doc.metadata)}{relevance}"
+def source_line(source: dict) -> str:
+    relevance = source.get("relevance")  # the reranker's score (Section 4)
+    score = f" · relevance {relevance:g}" if relevance is not None else ""
+    return f"[{source['number']}] {source['label']}{score}"
 
 
 def show_user(content: str) -> None:
@@ -145,7 +106,10 @@ def show_citations(citations: list[dict]) -> None:
 
 def assistant_body(message: dict) -> None:
     """Everything inside an assistant message: answer, timing, citations, passages."""
-    documents = message.get("documents")
+    if message.get("error"):
+        st.error(message["content"])
+        return
+    sources = message.get("sources")
     if message.get("answerable") is False:
         st.caption("⚠️ Not found in the documents")
     st.markdown(message["content"])
@@ -158,12 +122,12 @@ def assistant_body(message: dict) -> None:
         with st.container(border=True):
             st.markdown("**Cited Sources**")
             show_citations(message["citations"])
-    if documents:  # chat and general answers have no sources
-        label = (f"All {len(documents)} retrieved passages"
+    if sources:  # chat and general answers have no sources
+        label = (f"All {len(sources)} retrieved passages"
                  if message.get("answerable", True) else "What was searched")
         with st.expander(label):
-            for i, doc in enumerate(documents, 1):
-                st.caption(f"{source_line(i, doc)}\n\n{doc.page_content[:500]}")
+            for source in sources:
+                st.caption(f"{source_line(source)}\n\n{source['text'][:500]}")
 
 
 def show_assistant(message: dict) -> None:
@@ -173,67 +137,106 @@ def show_assistant(message: dict) -> None:
         assistant_body(message)
 
 
-# ---------------------------------------------------------------
-# Header
-# ---------------------------------------------------------------
-st.markdown(
-    f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
-    'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
-    '<div class="app-subtitle">DocuMind v0.2 · Section 6 — API</div></div></div>',
-    unsafe_allow_html=True,
-)
-st.divider()
-
-# No API key → explain how to fix it, and stop.
-key = settings.openai_api_key
-if key is None or not key.get_secret_value().strip():
-    st.error(
-        "**OPENAI_API_KEY is not set.**\n\n"
-        "1. `cp .env.example .env`\n"
-        "2. Paste your key after `OPENAI_API_KEY=` in `.env`\n"
-        "3. Restart: `uv run streamlit run ui/streamlit_app.py`"
+def header(subtitle: str) -> None:
+    st.markdown(
+        f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
+        'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
+        f'<div class="app-subtitle">{html.escape(subtitle)}</div></div></div>',
+        unsafe_allow_html=True,
     )
+    st.divider()
+
+
+def cannot_connect(error: api.ApiError) -> None:
+    """Explain how to fix the connection, then stop: there's nothing to show without the API."""
+    url = api.UiSettings().api_url
+    if error.code == "api_unreachable":
+        st.error(
+            f"**Can't reach the DocuMind API at `{url}`.**\n\n"
+            "Since Section 7 this app talks to the API. Start it in a second terminal:\n\n"
+            "`uv run python -m app.cli serve`\n\n"
+            "then refresh this page. If `serve` stops with a message (for example "
+            "OPENAI_API_KEY is not set), fix that first. API somewhere else? Set "
+            "`DOCUMIND_API_URL` in `.env`."
+        )
+    elif error.code == "invalid_api_key":
+        st.error(
+            "**The API wants an API key.** Put the server's `API_KEY` in `.env` (or set "
+            "`DOCUMIND_API_KEY`), then restart: `uv run streamlit run ui/streamlit_app.py`"
+        )
+    else:
+        st.error(f"**The API answered with an error:** {error.message} (`{error.code}`)")
     st.stop()
 
-vector_store = get_store()
+
+def process(client: api.DocuMindClient, files: list[tuple[str, bytes]]) -> dict:
+    """Upload, then poll the job until ingestion finishes (Section 6: 202 + a job id)."""
+    with st.status("Uploading…", expanded=False) as status:
+        job = client.upload(files)
+        while job["status"] in ("queued", "running"):
+            status.update(label=f"Loading, chunking and embedding… ({job['status']})")
+            time.sleep(0.5)
+            job = client.job(job["id"])
+        status.update(label="Done", state="complete" if job["status"] == "done" else "error")
+    return job
+
+
+# ---------------------------------------------------------------
+# Connect: everything below comes from the API
+# ---------------------------------------------------------------
+client = get_client()
+try:
+    info = client.info()  # settings, menus, prompts, the graph (GET /info)
+    kb = client.documents()  # what's in the knowledge base (GET /documents)
+except api.ApiError as error:
+    header("DocuMind · Section 7 — Chat UI on the API")
+    cannot_connect(error)
+
+header(f"DocuMind v{info['version']} · Section 7 — Chat UI on the API")
 
 if "messages" not in st.session_state:
-    st.session_state.messages = []  # [{"role", "content", "seconds", "documents"}]
+    st.session_state.messages = []  # [{"role", "content", "seconds", "sources", ...}]
 
 # ---------------------------------------------------------------
 # Sidebar: knowledge base
 # ---------------------------------------------------------------
 with st.sidebar:
     st.markdown("### Knowledge Base")
+    supported = info["supported_types"]
     uploads = st.file_uploader(
         "Upload documents",
-        type=sorted(s.lstrip(".") for s in SUPPORTED),
+        type=[t.lstrip(".") for t in supported],
         accept_multiple_files=True,
         label_visibility="collapsed",
     )
 
     if st.button("Process Documents", type="primary", width="stretch"):
-        with st.spinner("Loading, chunking and embedding…"):
-            if uploads:
-                UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-                for upload in uploads:
-                    path = UPLOAD_DIR / Path(upload.name).name  # keep only the file name
-                    path.write_bytes(upload.getvalue())
-                    ingest(path, vector_store, settings)
-            else:  # nothing uploaded → load the sample documents
-                ingest(SAMPLE_DIR, vector_store, settings)
-        st.session_state.processed = True
+        if uploads:
+            files = [(upload.name, upload.getvalue()) for upload in uploads]
+        else:  # nothing uploaded → send the sample documents
+            files = [(path.name, path.read_bytes()) for path in sorted(SAMPLE_DIR.iterdir())
+                     if path.suffix.lower() in supported]
+        try:
+            st.session_state.processed = process(client, files)
+        except api.ApiError as error:  # e.g. 413: over the server's MAX_UPLOAD_MB
+            st.session_state.upload_error = error.message
         st.rerun()
 
     if not uploads:
         st.caption("No files selected? **Process Documents** loads the sample documents.")
-    if st.session_state.pop("processed", False):
-        st.success("✓ Documents processed")
+    st.caption(f"Up to {info['max_upload_mb']} MB per file (the API's limit).")
+    if job := st.session_state.pop("processed", None):
+        st.success(f"✓ {job['chunks']} chunks from {len(job['files'])} file(s)")
+        for result in job["files"]:
+            if result["error"]:
+                st.warning(f"{result['name']}: {result['error']}")
+    if message := st.session_state.pop("upload_error", None):
+        st.error(message)
 
-    chunks, files = knowledge_base(vector_store)
+    files = [d["source"] for d in kb["documents"]]
     for name in files:
         st.markdown(f'<div class="kb-file">📄 {html.escape(name)}</div>', unsafe_allow_html=True)
-    st.metric("Document chunks", chunks)
+    st.metric("Document chunks", kb["total_chunks"])
 
     # Metadata filter: search only the chosen files (none chosen = search everything)
     search_in = st.multiselect("Search only in", files, placeholder="All documents")
@@ -243,53 +246,46 @@ with st.sidebar:
         st.rerun()
 
     with st.expander("Settings"):
-        st.caption(f"Model: `{settings.llm_model}`  \nEmbeddings: `{settings.embedding_model}`")
-        server = settings.qdrant_url if settings.vector_store == "qdrant" else None
-        where = server or "local folder"
-        st.caption(f"Vector DB: `{settings.vector_store}` ({where}) · "
-                   f"collection `{settings.collection_name}`")
-        st.caption(
-            f"Chunking: `{settings.chunk_strategy}` · size {settings.chunk_size}"
-            f" · overlap {settings.chunk_overlap} · top-k {settings.top_k}"
-        )
+        server = info["settings"]
+        st.caption(f"API: `{api.UiSettings().api_url}` · v{info['version']}")
+        st.caption(f"Model: `{server['llm_model']}`  \nEmbeddings: `{server['embedding_model']}`")
+        st.caption(f"Vector DB: `{server['vector_store']}` · collection `{server['collection']}`")
+        st.caption(f"Chunking: `{server['chunking']}` · top-k {server['top_k']}")
         if st.button("🗑️ Clear knowledge base", width="stretch"):
-            clear_vector_store(vector_store)
+            client.clear()  # DELETE /documents
             st.rerun()
 
-        # Section 4: switch retrieval techniques live, to compare their answers.
+        # Section 4: switch retrieval techniques live. The API sends the menus (GET /info)
+        # and builds a graph for the options picked here (ChatRequest.options).
+        choices, defaults = info["choices"], info["defaults"]
+
+        def pick(label: str, field: str, help: str | None = None) -> str:
+            values = choices[field]
+            start = values.index(defaults[field]) if defaults[field] in values else 0
+            return st.selectbox(label, values, index=start, help=help)
+
         st.markdown("**Retrieval**")
-        retrieval = {
-            "retrieval_mode": st.selectbox(
-                "Search", options("retrieval_mode"),
-                index=options("retrieval_mode").index(settings.retrieval_mode),
-                help="hybrid = vector search + BM25 keyword search, merged with RRF"),
-            "reranker": st.selectbox(
-                "Reranker", options("reranker"), index=options("reranker").index(settings.reranker),
-                help=f"Fetch {settings.fetch_k} candidates, keep the best {settings.top_k}"),
-            "query_transform": st.selectbox(
-                "Query transform", options("query_transform"),
-                index=options("query_transform").index(settings.query_transform)),
+        options = {
+            "retrieval_mode": pick("Search", "retrieval_mode",
+                                   "hybrid = vector search + BM25 keyword search, merged with RRF"),
+            "reranker": pick("Reranker", "reranker",
+                             f"Fetch {server['fetch_k']} candidates, keep the best "
+                             f"{server['top_k']}"),
+            "query_transform": pick("Query transform", "query_transform"),
             "parent_context": st.toggle(
-                "Send whole sections", value=settings.parent_context,
+                "Send whole sections", value=bool(defaults["parent_context"]),
                 help="Parent-document retrieval: the LLM sees the section around each hit"),
         }
 
         # Section 5: which version of prompts/rag_answer.*.yaml writes the answers.
         st.markdown("**Generation**")
-        prompt_choices = ["latest", *versions("rag_answer")]
-        retrieval["rag_prompt_version"] = st.selectbox(
-            "Answer prompt", prompt_choices,
-            index=prompt_choices.index(settings.rag_prompt_version)
-            if settings.rag_prompt_version in prompt_choices else 0,
-            help="The files in prompts/: compare how each version answers")
-        st.caption(load_prompt("rag_answer", retrieval["rag_prompt_version"]).description)
-
-try:
-    graph = get_graph(**retrieval)
-except RuntimeError as error:  # e.g. the cross-encoder extra is not installed
-    st.error(str(error))
-    st.stop()
-settings = settings.model_copy(update=retrieval)  # what's in use now (Architecture view)
+        options["rag_prompt_version"] = pick(
+            "Answer prompt", "rag_prompt_version",
+            "The files in prompts/ on the server: compare how each version answers")
+        prompts = {p["version"]: p for p in info["prompts"]}
+        chosen = options["rag_prompt_version"]
+        prompt = prompts.get(chosen) or info["prompts"][-1]  # "latest" = the newest file
+        st.caption(prompt["description"])
 
 # ---------------------------------------------------------------
 # Chat, or the Architecture view
@@ -297,7 +293,7 @@ settings = settings.model_copy(update=retrieval)  # what's in use now (Architect
 view = st.radio("View", ["💬 Chat", "🏗️ Architecture"], horizontal=True,
                 label_visibility="collapsed")
 if view == "🏗️ Architecture":
-    render_architecture(settings, graph)  # how the app is built (ui/architecture.py)
+    render_architecture(info, options)  # how the app is built (ui/architecture.py)
     st.stop()  # don't show the chat below
 
 for message in st.session_state.messages:
@@ -306,7 +302,7 @@ for message in st.session_state.messages:
     else:
         show_assistant(message)
 
-if chunks == 0 and not st.session_state.messages:
+if kb["total_chunks"] == 0 and not st.session_state.messages:
     st.info(
         "No documents processed yet. You can still chat and ask general questions, "
         "but to ask about your documents "
@@ -314,42 +310,48 @@ if chunks == 0 and not st.session_state.messages:
     )
 
 if question := st.chat_input("Ask anything, or ask about your documents..."):
-    history = to_history(st.session_state.messages)  # the conversation BEFORE this message
+    body = {
+        "message": question,
+        "history": to_history(st.session_state.messages),  # the conversation BEFORE this
+        "filters": {"source": search_in} if search_in else None,  # only these files
+        "options": options,  # the retrieval settings picked in the sidebar
+    }
     st.session_state.messages.append({"role": "user", "content": question})
     show_user(question)
 
-    # START → route → chat  OR  START → route → transform → retrieve → rerank → generate
-    state = {"question": question, "history": history}
-    if search_in:
-        state["filters"] = {"source": search_in}  # only chunks from these files
-
-    # Stream: show each step, then the answer as it is written (app/generation/streaming.py).
+    # POST /chat/stream: steps, then the answer as it is written, then the final result.
     start = time.perf_counter()
     with st.chat_message("assistant", avatar=BOT_AVATAR):
         live = st.empty()  # the streaming view; the finished message replaces it
-        with live.container():
-            step, text = st.empty(), st.empty()
-            step.caption("Thinking…")
-            for event in stream_graph(graph, state):
-                if event.kind == "step":
-                    step.caption(next_step(event.node, event.data))
-                elif event.kind == "text":
-                    text.markdown(event.data + " ▌")
-                else:
-                    result = event.data
-        seconds = time.perf_counter() - start
-
-        reply = {
-            "role": "assistant",
-            "content": result["answer"],
-            "seconds": seconds,
-            "documents": result.get("documents"),
-            # Show the search queries only when the transform changed them.
-            "queries": ([] if result.get("queries", [question]) == [question]
-                        else result["queries"]),
-            "citations": result.get("citations", []),
-            "answerable": result.get("answerable"),
-        }
+        result = None
+        try:
+            with live.container():
+                step, text_box, text = st.empty(), st.empty(), ""
+                step.caption("Thinking…")
+                for event, data in client.chat_stream(body):
+                    if event == "step":
+                        step.caption(next_step(data["node"], data))
+                    elif event == "token":
+                        text += data["text"]
+                        text_box.markdown(text + " ▌")
+                    elif event == "done":
+                        result = data
+                    elif event == "error":  # failed after the stream began
+                        raise api.ApiError(None, data["code"], data["message"])
+            if result is None:
+                raise api.ApiError(None, "stream_cut", "The answer was cut off. Try again.")
+            reply = {
+                "role": "assistant",
+                "content": result["answer"],
+                "seconds": time.perf_counter() - start,
+                "sources": result["sources"],
+                # Show the search queries only when the transform changed them.
+                "queries": [] if result["queries"] in ([], [question]) else result["queries"],
+                "citations": result["citations"],
+                "answerable": result["answerable"],
+            }
+        except api.ApiError as error:
+            reply = {"role": "assistant", "content": f"⚠️ {error.message}", "error": True}
         st.session_state.messages.append(reply)
         with live.container():  # the same place, so the layout matches the next run
             assistant_body(reply)

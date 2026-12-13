@@ -4,25 +4,25 @@ The "Architecture" view of the Streamlit app: how DocuMind is built in THIS sect
 Each branch has its own version of this file: the diagrams highlight (in gold) what the
 section changed, and "What's different" explains the change from the previous branch.
 The LangGraph diagram is drawn from the running graph itself, so it always matches the code.
+
+Section 7: everything here comes from the API's GET /info (the `info` dict), not from app/.
+The UI imports nothing from the server's code.
 """
 
 import streamlit as st
-
-from app.config import Settings
-from app.generation.prompts import load_prompt
 
 GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9E9B95"
 
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 6 · API"
-BRANCH = "06-api"
-PREVIOUS = "05-generation"  # the branch before this one (None: this is the first)
+SECTION = "Section 7 · Chat UI on the API"
+BRANCH = "07-chat-ui"
+PREVIOUS = "06-api"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf .docx .html .csv\nfolder, or POST /documents", True),
+    ("Files", ".md .txt .pdf .docx .html .csv\nUI → POST /documents · CLI", True),
     ("Loaders", "LOADERS registry\n+ clean text", False),
     ("Chunker", "fixed · recursive\n· markdown", False),
     ("Context", "optional: title › section\nor an LLM sentence", False),
@@ -30,7 +30,7 @@ INGESTION = [
     ("Vector store", "Chroma or Qdrant\nUUID ids", False),
 ]
 QUERY = [
-    ("Question", "UI · CLI · POST /chat\n+ history", True),
+    ("Question", "UI → POST /chat/stream\n+ history + options", True),
     ("Transform", "rewrite · multi-query\n· HyDE · decompose", False),
     ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", False),
     ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", False),
@@ -39,12 +39,12 @@ QUERY = [
 ]
 GOLD_NODES: set[str] = set()  # LangGraph nodes new or changed here (none: same graph)
 
-# Section 6: the layers a request goes through (all new here)
+# The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
-    ("Client", "curl · scripts/api_client.py\n· the UI (Section 7)", True),
-    ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", True),
-    ("Routes", "/chat · /chat/stream (SSE)\n/documents · /jobs · /health", True),
-    ("Services", "ChatService\nDocumentService", True),
+    ("Streamlit UI", "ui/streamlit_app.py\n→ ui/client.py (httpx)", True),
+    ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", False),
+    ("Routes", "/chat/stream · /documents\n+ GET /info · DELETE /documents", True),
+    ("Services", "ChatService: one graph\nper set of options", True),
     ("Graph + providers", "Sections 1-5, unchanged\nOpenAI · vector store", False),
 ]
 
@@ -72,29 +72,30 @@ MODULES = [
     ("API services", "app/api/services.py", "The work behind the routes: no HTTP inside"),
     ("API wiring", "app/api/deps.py", "Hands each route its service · X-API-Key check"),
     ("API errors", "app/api/errors.py", "Every failure → {error: {code, message, request_id}}"),
-    ("Interfaces", "app/cli.py · ui/", "CLI (ask, serve) and this app: same graph"),
+    ("API info", "app/api/routes/info.py", "GET /info: settings, menus, prompts, graph"),
+    ("CLI", "app/cli.py", "ask, ingest, serve: calls the graph directly"),
+    ("UI", "ui/streamlit_app.py", "This app: input and output only, over HTTP"),
+    ("UI client", "ui/client.py", "Every call the UI makes: one method per endpoint"),
     ("API client", "scripts/api_client.py", "Streams an answer over HTTP; uploads and polls"),
     ("Experiments", "scripts/compare_*.py", "Retrieval hit rate; prompt versions side by side"),
 ]
 
 WHATS_DIFFERENT = """
-**Sections 1-5 built the chatbot; Section 6 lets any program use it, over HTTP.**
-The graph is unchanged. A FastAPI app (`app/api/`) wraps it.
+**Section 6 built the API; Section 7 moves this app onto it.** The Streamlit app is now a
+*client*: it imports nothing from `app/`, and every action is an HTTP call.
 
-- **Endpoints:** `POST /chat` (the whole answer as JSON), `POST /chat/stream` (the answer
-  as it is written, as Server-Sent Events), `POST /documents` (upload), `GET /jobs/{id}`,
-  `GET /documents`, `GET /health` and `GET /health/ready`.
-- **Stream or poll:** an answer takes seconds, so it streams. Ingesting takes minutes, so
-  upload answers at once with `202 Accepted` and a job id, and the client polls the job.
-- **Layers:** routes handle HTTP, services do the work, providers talk to OpenAI and the
-  database. Routes are *handed* their service (dependency injection), so the tests run the
-  whole API with a fake LLM.
-- **One contract:** `schemas.py` validates every request (bad ones get `422`) and shapes
-  every response. Every error has the same JSON shape, with a request id.
-- **Safe defaults:** upload size and type limits, file names that can't escape the upload
-  folder, an optional `API_KEY`, and no internal details in error messages.
-- **Try it:** `uv run python -m app.cli serve`, then open http://localhost:8000/docs.
-  This app still calls the graph directly: Section 7 moves it onto the API.
+- **Thin UI:** `ui/client.py` has one method per endpoint. Answers stream from
+  `POST /chat/stream`, uploads go to `POST /documents` and the app polls the job, and the
+  sidebar lists `GET /documents`. A test checks that `ui/` never imports `app/`.
+- **The API grew what the UI needs:** `GET /info` (settings, menus, prompts, the graph),
+  `DELETE /documents`, per-request `options` (search, reranker, transform, prompt), and
+  sources that carry their text and relevance.
+- **Menus come from the server:** add a prompt version on the server and it shows up
+  here, with no change to the UI.
+- **Errors are handled, not crashed on:** API down → how to start it; bad option → the
+  API's message; a failure mid-answer → shown in the chat.
+- **Two programs:** `uv run python -m app.cli serve` (port 8000), then
+  `uv run streamlit run ui/streamlit_app.py` (port 8501).
 """
 
 
@@ -119,13 +120,12 @@ def pipeline_dot(steps: list[tuple[str, str, bool]], title: str) -> str:
     return "\n".join(lines)
 
 
-def langgraph_dot(graph) -> str:
-    """Draw the compiled LangGraph graph: solid = always, dashed = chosen by the router."""
-    g = graph.get_graph()
+def langgraph_dot(graph: dict) -> str:
+    """Draw the server's LangGraph graph: solid = always, dashed = chosen by the router."""
     lines = ['digraph { rankdir=LR; bgcolor="transparent";',
              f'node [fontname="Helvetica", fontcolor="{TEXT}"];',
              f'edge [color="{MUTED}", arrowsize=0.7];']
-    for name in g.nodes:
+    for name in graph["nodes"]:
         if name in ("__start__", "__end__"):
             label = "START" if name == "__start__" else "END"
             lines.append(f'"{name}" [label="{label}", shape=circle, style=filled, '
@@ -135,9 +135,9 @@ def langgraph_dot(graph) -> str:
             lines.append(f'"{name}" [shape=box, style="rounded,filled", '
                          f'fillcolor="{"#3A3220" if gold else PANEL}", '
                          f'color="{GOLD if gold else EDGE}"];')
-    for edge in g.edges:
-        style = 'style=dashed, color="#D4A537"' if edge.conditional else ""
-        lines.append(f'"{edge.source}" -> "{edge.target}" [{style}];')
+    for edge in graph["edges"]:
+        style = 'style=dashed, color="#D4A537"' if edge["conditional"] else ""
+        lines.append(f'"{edge["source"]}" -> "{edge["target"]}" [{style}];')
     lines.append("}")
     return "\n".join(lines)
 
@@ -145,7 +145,8 @@ def langgraph_dot(graph) -> str:
 # ---------------------------------------------------------------
 # The view
 # ---------------------------------------------------------------
-def render(settings: Settings, graph) -> None:
+def render(info: dict, options: dict) -> None:
+    """info = GET /info · options = the retrieval options picked in the sidebar."""
     st.markdown(f"### 🏗️ How DocuMind is built: {SECTION}")
     st.caption(f"Branch `{BRANCH}` · gold = built or changed in this section")
 
@@ -159,27 +160,27 @@ def render(settings: Settings, graph) -> None:
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
 
-    st.markdown("#### The API: the layers a request goes through")
-    st.graphviz_chart(pipeline_dot(API_LAYERS, "HTTP REQUEST · uv run python -m app.cli serve"),
+    st.markdown("#### This app and the API: two programs, one HTTP boundary")
+    st.graphviz_chart(pipeline_dot(API_LAYERS, "EVERY CLICK · port 8501 → HTTP → port 8000"),
                       width="stretch")
-    st.caption("Each layer only talks to the one beside it. Routes never build an LLM or open "
-               "a database: they are handed a service, and the service is handed its providers.")
+    st.caption("The UI only collects input and shows output. Everything else (the graph, the "
+               "vector store, OpenAI, the settings) lives behind the API.")
 
-    st.markdown("#### The LangGraph flow (drawn from the running app)")
-    st.graphviz_chart(langgraph_dot(graph), width="stretch")
+    st.markdown("#### The LangGraph flow (sent by the server, GET /info)")
+    st.graphviz_chart(langgraph_dot(info["graph"]), width="stretch")
     st.caption("Dashed gold arrows: the router chooses one. Small talk and general questions → "
                "`chat`; company questions → `transform → retrieve → rerank → generate`. "
                "Both reply nodes stream their tokens.")
 
-    prompt = load_prompt("rag_answer", settings.rag_prompt_version)
+    prompt = prompt_in_use(info, options)
     st.markdown("#### The answer prompt in use")
-    st.caption(f"`prompts/{prompt.path.name}` · {prompt.description}")
+    st.caption(f"`prompts/rag_answer.{prompt['version']}.yaml` · {prompt['description']}")
     with st.expander("Show the prompt: system message, then the conversation, then human"):
-        st.code(prompt.system, language="markdown")
-        st.code(prompt.human, language="markdown")
+        st.code(prompt["system"], language="markdown")
+        st.code(prompt["human"], language="markdown")
 
     st.markdown("#### Running with")
-    items = config_items(settings)
+    items = config_items(info, options)
     for start in range(0, len(items), 4):  # rows of 4 cards
         for col, (label, value) in zip(st.columns(4), items[start:start + 4], strict=False):
             with col.container(border=True):
@@ -190,23 +191,32 @@ def render(settings: Settings, graph) -> None:
     st.table([{"Part": p, "Code": c, "Job": j} for p, c, j in MODULES], hide_index=True)
 
 
-def config_items(settings: Settings) -> list[tuple[str, str]]:
-    prompt = load_prompt("rag_answer", settings.rag_prompt_version)
+def prompt_in_use(info: dict, options: dict) -> dict:
+    """The rag_answer version picked in the sidebar ("latest" = the newest on the server)."""
+    by_version = {p["version"]: p for p in info["prompts"]}
+    return by_version.get(options["rag_prompt_version"]) or info["prompts"][-1]
+
+
+def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
+    server = info["settings"]
     return [
-        ("LLM", settings.llm_model),
-        ("Embeddings", settings.embedding_model),
-        ("Vector DB", settings.vector_store),
-        ("Chunking · context", f"{settings.chunk_strategy} · {settings.contextual_chunks}"),
-        ("Search", settings.retrieval_mode),
-        ("Reranker", settings.reranker),
-        ("Query transform", settings.query_transform),
-        ("Candidates → top-k", f"{settings.fetch_k} → {settings.top_k}"),
-        ("Parent context", "on" if settings.parent_context else "off"),
-        ("Answer prompt", f"rag_answer {prompt.version}"),
-        ("Answer format", "RagAnswer JSON · streamed"),
+        ("API", f"v{info['version']} · /info"),
+        ("LLM", server["llm_model"]),
+        ("Embeddings", server["embedding_model"]),
+        ("Vector DB", server["vector_store"]),
+        ("Chunking · context", f"{server['chunking'].split(' ')[0]} · "
+                               f"{server['contextual_chunks']}"),
+        ("Search", options["retrieval_mode"]),
+        ("Reranker", options["reranker"]),
+        ("Query transform", options["query_transform"]),
+        ("Candidates → top-k", f"{server['fetch_k']} → {server['top_k']}"),
+        ("Parent context", "on" if options["parent_context"] else "off"),
+        ("Answer prompt", f"rag_answer {prompt_in_use(info, options)['version']}"),
+        ("Answer format", "RagAnswer JSON · streamed (SSE)"),
         ("\"I don't know\" below",
-         f"relevance {settings.min_relevance:g}" if settings.reranker == "llm" else "LLM decides"),
-        ("API key", "required" if settings.api_key else "off (local use)"),
-        ("Upload limit", f"{settings.max_upload_mb} MB"),
-        ("Upload folder", settings.upload_dir),
+         f"relevance {server['min_relevance']}" if options["reranker"] == "llm"
+         else "LLM decides"),
+        ("API key", "required" if info["api_key_required"] else "off (local use)"),
+        ("Upload limit", f"{info['max_upload_mb']} MB"),
+        ("Upload folder", server["upload_dir"]),
     ]

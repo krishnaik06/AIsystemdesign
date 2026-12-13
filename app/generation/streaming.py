@@ -11,7 +11,8 @@ the nodes that write the reply: "chat" (plain text) and "generate" (RagAnswer JS
 JSON arrives as '{"answerable": true, "answer": "You get 2' so partial_answer() pulls
 out the answer text written so far.
 
-The CLI and the Streamlit app both use stream_graph(): one implementation, two screens.
+The CLI and the API (POST /chat/stream, which the Streamlit app reads) both use
+stream_graph(): one implementation, every screen.
 """
 
 from collections.abc import Iterator

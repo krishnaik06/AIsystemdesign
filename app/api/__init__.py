@@ -11,6 +11,6 @@ Section 6: DocuMind as an HTTP API (FastAPI).
     errors.py    every failure → {"error": {"code", "message", "request_id"}}
     main.py      create_app(): startup, middleware, routes
 
-The CLI and the Streamlit app still call the graph directly; Section 7 moves the UI
-onto this API.
+The CLI still calls the graph directly. Since Section 7 the Streamlit app calls this
+API (ui/client.py), and imports nothing from app/.
 """

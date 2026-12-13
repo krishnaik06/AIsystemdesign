@@ -20,8 +20,9 @@ from pydantic import SecretStr
 from app.api.errors import to_api_error
 from app.api.main import app as module_app
 from app.api.main import create_app
-from app.api.schemas import ChatRequest
+from app.api.schemas import ChatOptions, ChatRequest
 from app.api.services import ChatService, DocumentService, Services, build_services
+from app.generation.prompts import versions
 from app.graph.builder import build_graph
 
 LEAVE = "Every full-time employee receives 24 days of paid leave per calendar year."
@@ -105,14 +106,15 @@ def test_chat_returns_the_answer_with_checked_citations_and_sources(api_settings
     assert body["citations"] == [{"passage": 1, "source": "handbook.md — Leave",
                                   "quote": "24 days of paid leave", "verified": True}]
     assert body["sources"] == [{"number": 1, "source": "handbook.md", "section": "Leave",
-                                "label": "handbook.md — Leave", "page": None}]
+                                "label": "handbook.md — Leave", "page": None,
+                                "text": LEAVE, "relevance": None}]
 
 
 def test_small_talk_has_no_sources(api_settings):
     with make_client(api_settings, ["chat", "Hello! How can I help?"]) as client:
         body = client.post("/chat", json={"message": "hi"}).json()
     assert body == {"answer": "Hello! How can I help?", "route": "chat", "answerable": True,
-                    "citations": [], "sources": []}
+                    "citations": [], "sources": [], "queries": []}
 
 
 def test_history_and_filters_reach_the_graph():
@@ -194,6 +196,7 @@ def test_stream_sends_steps_then_tokens_then_done(api_settings):
     assert kinds.index("token") > kinds.index("step")
     steps = [data["node"] for kind, data in events if kind == "step"]
     assert steps == ["route", "transform", "retrieve", "rerank", "generate"]
+    assert events[0][1] == {"node": "route", "route": "documents"}  # which way it went
     tokens = "".join(data["text"] for kind, data in events if kind == "token")
     done = events[-1][1]
     assert tokens == done["answer"] == "You get 24 days of paid leave [1]."
@@ -302,7 +305,8 @@ def test_api_key_protects_everything_but_health(api_settings):
 def test_the_module_app_has_every_endpoint():
     # importing app.api.main builds the app but not the services: no API key needed
     assert set(module_app.openapi()["paths"]) == {
-        "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}"}
+        "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}",
+        "/info"}
 
 
 def test_docs_example_body_has_no_filters(api_settings):
@@ -314,3 +318,91 @@ def test_docs_example_body_has_no_filters(api_settings):
     client = make_client(api_settings, ["unused"])
     schema = client.get("/openapi.json").json()["components"]["schemas"]["ChatRequest"]
     assert schema["examples"] == [{"message": "How many days of PTO?"}]
+
+
+# ---------------------------------------------------------------
+# Section 7: what the UI needs from the API
+# ---------------------------------------------------------------
+def test_info_gives_the_ui_its_menus_and_no_secrets(api_settings):
+    with make_client(api_settings, ["x"]) as client:
+        response = client.get("/info")
+    assert response.status_code == 200
+    info = response.json()
+    assert info["choices"]["reranker"] == ["none", "llm", "cross-encoder"]
+    assert info["choices"]["rag_prompt_version"] == ["latest", *versions("rag_answer")]
+    assert [p["version"] for p in info["prompts"]] == versions("rag_answer")
+    assert info["defaults"]["reranker"] is None  # make_client: no defaults given
+    assert {"route", "chat", "generate"} <= set(info["graph"]["nodes"])
+    routed = {e["target"] for e in info["graph"]["edges"] if e["conditional"]}
+    assert routed == {"chat", "transform"}  # the router picks one of these
+    assert info["api_key_required"] is False and ".md" in info["supported_types"]
+    assert "sk-test" not in response.text  # the OpenAI key never leaves the server
+
+
+def test_sources_carry_their_text_relevance_and_the_queries():
+    doc = Document(LEAVE, metadata={"source": "handbook.md", "rerank_score": 8})
+    response = ChatService.to_response({"answer": "24 days [1].", "documents": [doc],
+                                        "queries": ["paid leave days", "PTO allowance"]})
+    assert response.sources[0].text == LEAVE and response.sources[0].relevance == 8.0
+    assert response.queries == ["paid leave days", "PTO allowance"]
+
+
+def test_delete_documents_empties_the_knowledge_base(api_settings):
+    store = InMemoryVectorStore(DeterministicFakeEmbedding(size=32))
+    store.add_texts([LEAVE], metadatas=[{"source": "handbook.md"}])
+    with make_client(api_settings, ["x"], store=store) as client:
+        assert client.get("/documents").json()["total_chunks"] == 1
+        assert client.delete("/documents").status_code == 204
+        assert client.get("/documents").json() == {"documents": [], "total_chunks": 0}
+
+
+def options_client(settings, built: list, *, fails: bool = False) -> TestClient:
+    """An app whose ChatService records every graph it builds for a request's options."""
+    def make_graph(overrides):
+        if fails:
+            raise RuntimeError("The cross-encoder needs: uv sync --extra rerank")
+        built.append(overrides)
+        return build_graph(FakeListChatModel(responses=["chat", "Built for you."]),
+                           FixedRetriever())
+
+    llm = FakeListChatModel(responses=["chat", "Default graph."])
+    defaults = ChatOptions(reranker="none", query_transform="rewrite")
+    chat = ChatService(build_graph(llm, FixedRetriever()), make_graph, defaults)
+    store = InMemoryVectorStore(DeterministicFakeEmbedding(size=32))
+    services = Services(settings, chat, DocumentService(store, settings, llm))
+    return TestClient(create_app(services), raise_server_exceptions=False)
+
+
+def test_options_pick_a_graph_built_once_and_reused(api_settings):
+    built = []
+    with options_client(api_settings, built) as client:
+        same = client.post("/chat", json={"message": "hi", "options": {"reranker": "none"}})
+        assert same.json()["answer"] == "Default graph."  # same as the server: no new graph
+        assert built == []
+        for _ in range(2):
+            other = client.post("/chat", json={"message": "hi",
+                                               "options": {"query_transform": "hyde"}})
+            assert other.json()["answer"] == "Built for you."
+    assert built == [{"query_transform": "hyde"}]  # built once, then reused
+
+
+@pytest.mark.parametrize(("options", "status", "code"), [
+    ({"reranker": "magic"}, 422, "invalid_request"),  # not one of the allowed values
+    ({"rag_prompt_version": "v99"}, 422, "unknown_prompt_version"),  # not on disk
+])
+def test_bad_options_are_refused(api_settings, options, status, code):
+    with options_client(api_settings, []) as client:
+        for path in ("/chat", "/chat/stream"):  # the stream too, with a real status
+            response = client.post(path, json={"message": "hi", "options": options})
+            assert response.status_code == status
+            assert response.json()["error"]["code"] == code
+
+
+def test_an_option_the_server_cannot_run_says_why(api_settings):
+    with options_client(api_settings, [], fails=True) as client:
+        response = client.post("/chat", json={"message": "hi",
+                                              "options": {"reranker": "cross-encoder"}})
+    assert response.status_code == 400
+    assert response.json()["error"] == {
+        "code": "option_unavailable", "request_id": response.headers["X-Request-ID"],
+        "message": "The cross-encoder needs: uv sync --extra rerank"}

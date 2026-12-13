@@ -17,6 +17,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.config import QueryTransform, RerankerName, RetrievalMode
+
 
 # ---------------------------------------------------------------
 # POST /chat and POST /chat/stream
@@ -39,6 +41,23 @@ class Filters(BaseModel):
         return {key: value for key, value in self.model_dump().items() if value}
 
 
+class ChatOptions(BaseModel):
+    """
+    Section 7: retrieval settings for ONE request, so the UI can compare techniques live.
+    Leave a field out to use the server's setting. The allowed values are in GET /info.
+    """
+
+    retrieval_mode: RetrievalMode | None = None
+    reranker: RerankerName | None = None
+    query_transform: QueryTransform | None = None
+    parent_context: bool | None = None
+    rag_prompt_version: str | None = Field(None, examples=["latest"])
+
+    def overrides(self) -> dict:
+        """Only the fields the client set: {"reranker": "none"}."""
+        return {key: value for key, value in self.model_dump().items() if value is not None}
+
+
 class ChatRequest(BaseModel):
     """
     The API is stateless: the client sends the conversation so far with every message.
@@ -55,6 +74,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4_000, examples=["How many days of PTO?"])
     history: list[Message] = Field(default_factory=list, max_length=50)
     filters: Filters | None = None
+    options: ChatOptions | None = None
 
 
 class CitationOut(BaseModel):
@@ -73,6 +93,8 @@ class SourceOut(BaseModel):
     label: str = Field(examples=["northwind_employee_handbook.md — Leave > Annual leave"])
     section: str | None = None
     page: int | None = Field(None, description="1-based page number (PDF)")
+    text: str = Field("", description="The passage itself, as the LLM saw it")
+    relevance: float | None = Field(None, description="The reranker's score, if it ran")
 
 
 class ChatResponse(BaseModel):
@@ -82,6 +104,7 @@ class ChatResponse(BaseModel):
     answerable: bool = Field(description="False: the documents don't contain the answer")
     citations: list[CitationOut] = []
     sources: list[SourceOut] = []
+    queries: list[str] = Field([], description="What was searched for, after the transform")
 
 
 # ---------------------------------------------------------------
@@ -113,6 +136,41 @@ class DocumentInfo(BaseModel):
 class DocumentList(BaseModel):
     documents: list[DocumentInfo]
     total_chunks: int
+
+
+# ---------------------------------------------------------------
+# GET /info: what this server runs (Section 7: the UI builds its menus from it)
+# ---------------------------------------------------------------
+class PromptInfo(BaseModel):
+    version: str = Field(examples=["v2"])
+    description: str
+    system: str
+    human: str
+
+
+class GraphEdge(BaseModel):
+    source: str
+    target: str
+    conditional: bool = Field(description="True: the router picks this edge or another")
+
+
+class GraphInfo(BaseModel):
+    nodes: list[str] = Field(examples=[["__start__", "route", "chat", "__end__"]])
+    edges: list[GraphEdge]
+
+
+class ServerInfo(BaseModel):
+    """Everything a client needs to draw its settings menus and explain the setup."""
+
+    version: str
+    settings: dict[str, str] = Field(description="The server's settings, for display")
+    defaults: ChatOptions = Field(description="What a request gets if it sets no options")
+    choices: dict[str, list[str]] = Field(description="The allowed values of each option")
+    prompts: list[PromptInfo] = Field(description="Every rag_answer version, oldest first")
+    graph: GraphInfo
+    supported_types: list[str] = Field(examples=[[".md", ".pdf"]])
+    max_upload_mb: int
+    api_key_required: bool
 
 
 # ---------------------------------------------------------------

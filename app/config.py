@@ -17,6 +17,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]  # the project folder
 
+# The retrieval options a request may pick (Section 7: the UI sends them to the API).
+# Named once here, so the settings and the API's schemas can never disagree.
+RetrievalMode = Literal["vector", "hybrid"]
+RerankerName = Literal["none", "llm", "cross-encoder"]
+QueryTransform = Literal["none", "rewrite", "multi-query", "hyde", "decompose"]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -51,14 +57,14 @@ class Settings(BaseSettings):
 
     # ---- Retrieval ----
     top_k: int = 4  # chunks that finally reach the LLM
-    retrieval_mode: Literal["vector", "hybrid"] = "hybrid"  # hybrid = vectors + BM25 keywords
+    retrieval_mode: RetrievalMode = "hybrid"  # hybrid = vectors + BM25 keywords
     fetch_k: int = 20  # candidates fetched per search, before reranking cuts them to top_k
     # Reranker: "none", "llm" (OpenAI scores the candidates) or "cross-encoder" (a local
     # model, needs `uv sync --extra rerank`).
-    reranker: Literal["none", "llm", "cross-encoder"] = "llm"
+    reranker: RerankerName = "llm"
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     # How the question is turned into search queries before searching.
-    query_transform: Literal["none", "rewrite", "multi-query", "hyde", "decompose"] = "rewrite"
+    query_transform: QueryTransform = "rewrite"
     parent_context: bool = False  # send the whole section around each hit, not just the chunk
 
     # ---- Generation ----

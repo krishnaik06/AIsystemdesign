@@ -13,9 +13,10 @@ fake LLM and an in-memory vector store: they hand in different providers.
 
 import logging
 import threading
+import typing
 import uuid
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,16 +26,22 @@ from langchain_core.vectorstores import VectorStore
 
 from app.api.errors import ApiError
 from app.api.schemas import (
+    ChatOptions,
     ChatRequest,
     ChatResponse,
     CitationOut,
     DocumentInfo,
     DocumentList,
     FileResult,
+    GraphEdge,
+    GraphInfo,
     Job,
+    PromptInfo,
+    ServerInfo,
     SourceOut,
 )
-from app.config import ROOT, Settings
+from app.config import ROOT, QueryTransform, RerankerName, RetrievalMode, Settings
+from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import graph_from_store
 from app.ingestion.loaders import SUPPORTED
@@ -42,7 +49,12 @@ from app.ingestion.metadata import source_label
 from app.ingestion.pipeline import ingest
 from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
-from app.providers.vectorstore import count_chunks, get_vector_store, stored_metadatas
+from app.providers.vectorstore import (
+    clear_vector_store,
+    count_chunks,
+    get_vector_store,
+    stored_metadatas,
+)
 
 log = logging.getLogger("documind.api")
 MISSING_KEY = "OPENAI_API_KEY is not set: copy .env.example to .env and add your key."
@@ -54,8 +66,38 @@ MISSING_KEY = "OPENAI_API_KEY is not set: copy .env.example to .env and add your
 class ChatService:
     """Answer one message: all at once (answer) or piece by piece (stream)."""
 
-    def __init__(self, graph):
+    def __init__(self, graph, make_graph: Callable[[dict], object] | None = None,
+                 defaults: ChatOptions | None = None):
         self.graph = graph  # built once at startup, shared by every request
+        # Section 7: a request may pick other retrieval options (ChatOptions).
+        # make_graph(overrides) builds a graph with them; each one is built once, kept,
+        # and shared by every later request that picks the same options.
+        self.make_graph, self.defaults = make_graph, defaults or ChatOptions()
+        self._graphs: dict[tuple, object] = {}
+        self._lock = threading.Lock()
+
+    def graph_for(self, request: ChatRequest):
+        """The default graph, or the one built for this request's options."""
+        chosen = request.options.overrides() if request.options else {}
+        default = self.defaults.overrides()
+        overrides = {k: v for k, v in chosen.items() if v != default.get(k)}  # real changes
+        if not overrides:
+            return self.graph
+        version = overrides.get("rag_prompt_version")
+        if version is not None and version not in ("latest", *versions("rag_answer")):
+            raise ApiError(422, "unknown_prompt_version",
+                           f"No prompt version {version!r}. See GET /info for the choices.")
+        if self.make_graph is None:
+            raise ApiError(400, "options_not_supported",
+                           "This server can't change retrieval options per request.")
+        key = tuple(sorted(overrides.items()))
+        with self._lock:  # two requests with new options at once: build only once
+            if key not in self._graphs:
+                try:
+                    self._graphs[key] = self.make_graph(overrides)
+                except RuntimeError as error:  # e.g. the cross-encoder extra isn't installed
+                    raise ApiError(400, "option_unavailable", str(error)) from error
+            return self._graphs[key]
 
     @staticmethod
     def initial_state(request: ChatRequest) -> dict:
@@ -72,27 +114,39 @@ class ChatService:
         sources = []
         for number, doc in enumerate(result.get("documents") or [], start=1):
             meta, page = doc.metadata, doc.metadata.get("page")
+            score = meta.get("rerank_score")  # set by the reranker (Section 4)
             sources.append(SourceOut(
                 number=number, source=str(meta.get("source", "unknown")),
                 label=source_label(meta), section=meta.get("section"),
-                page=page + 1 if isinstance(page, int) else None))
+                page=page + 1 if isinstance(page, int) else None,
+                text=doc.page_content, relevance=float(score) if score is not None else None))
         return ChatResponse(
             answer=result.get("answer", ""),
             route=result.get("route", "documents"),
             answerable=result.get("answerable", True),
             citations=[CitationOut(**c) for c in result.get("citations") or []],
             sources=sources,
+            queries=result.get("queries") or [],
         )
 
     def answer(self, request: ChatRequest) -> ChatResponse:
-        return self.to_response(self.graph.invoke(self.initial_state(request)))
+        graph = self.graph_for(request)
+        return self.to_response(graph.invoke(self.initial_state(request)))
 
     def stream(self, request: ChatRequest) -> Iterator[tuple[str, dict]]:
         """(event name, data) pairs: step… token… done. routes/chat.py sends them as SSE."""
+        # Not a generator itself: a bad option raises HERE, while the route can still
+        # answer with a 4xx status. Inside the stream it could only be an error event.
+        return self._events(self.graph_for(request), request)
+
+    def _events(self, graph, request: ChatRequest) -> Iterator[tuple[str, dict]]:
         shown = ""
-        for event in stream_graph(self.graph, self.initial_state(request)):
+        for event in stream_graph(graph, self.initial_state(request)):
             if event.kind == "step":
-                yield "step", {"node": event.node}
+                step = {"node": event.node}
+                if event.node == "route":  # which way it went: the UI says what comes next
+                    step["route"] = event.data.get("route")
+                yield "step", step
             elif event.kind == "text" and event.data.startswith(shown):
                 yield "token", {"text": event.data[len(shown):]}  # only the new characters
                 shown = event.data
@@ -175,6 +229,10 @@ class DocumentService:
     def count(self) -> int:
         return count_chunks(self.vector_store)
 
+    def clear(self) -> None:
+        """Delete every chunk. (The uploaded files stay in upload_dir.)"""
+        clear_vector_store(self.vector_store)
+
 
 # ---------------------------------------------------------------
 # Wiring: providers → services, once, at startup
@@ -195,8 +253,52 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
     llm = llm or get_llm(settings)
     if vector_store is None:
         vector_store = get_vector_store(settings, get_embeddings(settings))
+
+    def make_graph(overrides: dict):
+        """The same store and LLM, other retrieval settings (a request's ChatOptions)."""
+        return graph_from_store(vector_store, llm, settings.model_copy(update=overrides))
+
     return Services(
         settings=settings,
-        chat=ChatService(graph_from_store(vector_store, llm, settings)),
+        chat=ChatService(graph_from_store(vector_store, llm, settings), make_graph,
+                         defaults=default_options(settings)),
         documents=DocumentService(vector_store, settings, llm),
+    )
+
+
+def default_options(settings: Settings) -> ChatOptions:
+    return ChatOptions(**{name: getattr(settings, name) for name in ChatOptions.model_fields})
+
+
+def server_info(services: Services, version: str) -> ServerInfo:
+    """GET /info: the settings, the choices, the prompts and the graph's shape."""
+    s = services.settings
+    where = s.qdrant_url if s.vector_store == "qdrant" and s.qdrant_url else "local folder"
+    graph = services.chat.graph.get_graph()
+    return ServerInfo(
+        version=version,
+        settings={
+            "llm_model": s.llm_model, "embedding_model": s.embedding_model,
+            "vector_store": f"{s.vector_store} ({where})", "collection": s.collection_name,
+            "chunking": f"{s.chunk_strategy} · size {s.chunk_size} · overlap {s.chunk_overlap}",
+            "contextual_chunks": s.contextual_chunks,
+            "top_k": str(s.top_k), "fetch_k": str(s.fetch_k),
+            "min_relevance": f"{s.min_relevance:g}", "upload_dir": s.upload_dir,
+        },
+        defaults=services.chat.defaults,
+        choices={
+            "retrieval_mode": list(typing.get_args(RetrievalMode)),
+            "reranker": list(typing.get_args(RerankerName)),
+            "query_transform": list(typing.get_args(QueryTransform)),
+            "rag_prompt_version": ["latest", *versions("rag_answer")],
+        },
+        prompts=[PromptInfo(version=p.version, description=p.description,
+                            system=p.system, human=p.human)
+                 for p in (load_prompt("rag_answer", v) for v in versions("rag_answer"))],
+        graph=GraphInfo(nodes=list(graph.nodes),
+                        edges=[GraphEdge(source=e.source, target=e.target,
+                                         conditional=e.conditional) for e in graph.edges]),
+        supported_types=sorted(SUPPORTED),
+        max_upload_mb=s.max_upload_mb,
+        api_key_required=s.api_key is not None,
     )

@@ -57,5 +57,6 @@ def require_api_key(
         raise ApiError(401, "invalid_api_key", "Send a valid key in the X-API-Key header.")
 
 
+ServicesDep = Annotated[Services, Depends(get_services)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]

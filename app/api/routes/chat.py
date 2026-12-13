@@ -11,6 +11,7 @@ SSE is plain text over a normal HTTP response that stays open. Each event is:
 The events, in order:
 
     step    {"node": "retrieve"}               a step of the graph finished
+            {"node": "route", "route": "chat"}   (route also says which way it went)
     token   {"text": " days"}                  new characters of the answer
     done    {ChatResponse}                     the final answer, citations and sources
     error   {"code": ..., "message": ...}      something failed (instead of done)
@@ -54,9 +55,11 @@ def chat(body: ChatRequest, service: ChatServiceDep) -> ChatResponse:
 def chat_stream(body: ChatRequest, service: ChatServiceDep, request: Request):
     """Answer one message, streaming each step and each new piece of text as it happens."""
 
+    pieces = service.stream(body)  # a bad option fails here: a normal 4xx response
+
     def events() -> Iterator[str]:
         try:
-            for event, data in service.stream(body):
+            for event, data in pieces:
                 yield sse(event, data)
         except Exception as exc:
             # The 200 status and headers are already sent: too late for an error status.
