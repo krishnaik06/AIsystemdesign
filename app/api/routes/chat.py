@@ -1,0 +1,72 @@
+"""
+POST /chat          wait, then get the whole answer as JSON
+POST /chat/stream   get the answer as it is written: Server-Sent Events (SSE)
+
+SSE is plain text over a normal HTTP response that stays open. Each event is:
+
+    event: token
+    data: {"text": "You get 24"}
+    <empty line>
+
+The events, in order:
+
+    step    {"node": "retrieve"}               a step of the graph finished
+    token   {"text": " days"}                  new characters of the answer
+    done    {ChatResponse}                     the final answer, citations and sources
+    error   {"code": ..., "message": ...}      something failed (instead of done)
+
+Why SSE and not WebSockets? The answer flows one way, server → client, and SSE is just
+HTTP: it passes proxies and load balancers, and browsers reconnect on their own.
+"""
+
+import json
+import logging
+from collections.abc import Iterator
+
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
+
+from app.api.deps import ChatServiceDep
+from app.api.errors import error_body, to_api_error
+from app.api.schemas import ChatRequest, ChatResponse
+
+router = APIRouter(tags=["chat"])
+log = logging.getLogger("documind.api")
+
+
+def sse(event: str, data: dict) -> str:
+    """One Server-Sent Event, as text."""
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+# `def`, not `async def`: the graph makes blocking calls (OpenAI, the vector store).
+# FastAPI runs a plain `def` route in a worker thread, so one slow answer doesn't
+# freeze the server for everyone else. (An `async def` route doing blocking work would.)
+@router.post("/chat", response_model=ChatResponse)
+def chat(body: ChatRequest, service: ChatServiceDep) -> ChatResponse:
+    """Answer one message. The client waits until the whole answer is ready."""
+    return service.answer(body)
+
+
+@router.post("/chat/stream", response_class=StreamingResponse,
+             responses={200: {"content": {"text/event-stream": {}},
+                              "description": "Server-Sent Events: step, token, done or error"}})
+def chat_stream(body: ChatRequest, service: ChatServiceDep, request: Request):
+    """Answer one message, streaming each step and each new piece of text as it happens."""
+
+    def events() -> Iterator[str]:
+        try:
+            for event, data in service.stream(body):
+                yield sse(event, data)
+        except Exception as exc:
+            # The 200 status and headers are already sent: too late for an error status.
+            # So the error travels as an event, and the client must handle it.
+            error = to_api_error(exc)
+            if error.status >= 500:
+                log.error("stream %s failed", request.state.request_id, exc_info=exc)
+            yield sse("error", error_body(error, request)["error"])
+
+    # A sync generator: Starlette pulls it in a worker thread, like a `def` route.
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})  # nginx: don't buffer

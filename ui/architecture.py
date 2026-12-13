@@ -16,13 +16,13 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 5 · Generation"
-BRANCH = "05-generation"
-PREVIOUS = "04-advanced-retrieval"  # the branch before this one (None: this is the first)
+SECTION = "Section 6 · API"
+BRANCH = "06-api"
+PREVIOUS = "05-generation"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf\n.docx .html .csv", False),
+    ("Files", ".md .txt .pdf .docx .html .csv\nfolder, or POST /documents", True),
     ("Loaders", "LOADERS registry\n+ clean text", False),
     ("Chunker", "fixed · recursive\n· markdown", False),
     ("Context", "optional: title › section\nor an LLM sentence", False),
@@ -30,14 +30,23 @@ INGESTION = [
     ("Vector store", "Chroma or Qdrant\nUUID ids", False),
 ]
 QUERY = [
-    ("Question", "UI · CLI\n+ history", False),
+    ("Question", "UI · CLI · POST /chat\n+ history", True),
     ("Transform", "rewrite · multi-query\n· HyDE · decompose", False),
     ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", False),
     ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", False),
-    ("Generator", "versioned prompt file\n→ RagAnswer (JSON)", True),
-    ("Answer", "streamed · quotes checked\n· or \"I don't know\"", True),
+    ("Generator", "versioned prompt file\n→ RagAnswer (JSON)", False),
+    ("Answer", "streamed · quotes checked\n· or \"I don't know\"", False),
 ]
-GOLD_NODES = {"generate"}  # LangGraph nodes new or changed here
+GOLD_NODES: set[str] = set()  # LangGraph nodes new or changed here (none: same graph)
+
+# Section 6: the layers a request goes through (all new here)
+API_LAYERS = [
+    ("Client", "curl · scripts/api_client.py\n· the UI (Section 7)", True),
+    ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", True),
+    ("Routes", "/chat · /chat/stream (SSE)\n/documents · /jobs · /health", True),
+    ("Services", "ChatService\nDocumentService", True),
+    ("Graph + providers", "Sections 1-5, unchanged\nOpenAI · vector store", False),
+]
 
 MODULES = [
     ("Settings", "app/config.py", "Every setting, read from .env"),
@@ -57,25 +66,35 @@ MODULES = [
     ("Citations", "app/generation/citations.py", "Is each quote really in the passage it cites?"),
     ("Streaming", "app/generation/streaming.py", "Steps + the answer as it is written (CLI, UI)"),
     ("Graph", "app/graph/", "generate: weak context → \"I don't know\" with no LLM call"),
-    ("Interfaces", "app/cli.py · ui/", "CLI (ask --trace, prompts) and this app: same graph"),
+    ("API app", "app/api/main.py", "create_app(): startup, middleware, routes"),
+    ("API routes", "app/api/routes/", "chat (JSON + SSE), documents + jobs, health"),
+    ("API schemas", "app/api/schemas.py", "Every request and response body, validated"),
+    ("API services", "app/api/services.py", "The work behind the routes: no HTTP inside"),
+    ("API wiring", "app/api/deps.py", "Hands each route its service · X-API-Key check"),
+    ("API errors", "app/api/errors.py", "Every failure → {error: {code, message, request_id}}"),
+    ("Interfaces", "app/cli.py · ui/", "CLI (ask, serve) and this app: same graph"),
+    ("API client", "scripts/api_client.py", "Streams an answer over HTTP; uploads and polls"),
     ("Experiments", "scripts/compare_*.py", "Retrieval hit rate; prompt versions side by side"),
 ]
 
 WHATS_DIFFERENT = """
-**Section 4 found the right chunks; Section 5 turns them into an answer you can trust.**
-Retrieval is unchanged. The `generate` step is rebuilt, and the app becomes **v0.2**.
+**Sections 1-5 built the chatbot; Section 6 lets any program use it, over HTTP.**
+The graph is unchanged. A FastAPI app (`app/api/`) wraps it.
 
-- **Prompts are files:** every prompt is in `prompts/<name>.<version>.yaml`, not in Python.
-  The answer prompt has two versions: `v1` (Section 1) and `v2`, rebuilt from the four parts
-  of a RAG prompt: role, rules, context, output format. Pick one with `RAG_PROMPT_VERSION`.
-- **Structured answers:** the model returns a `RagAnswer` (Pydantic): `answerable`,
-  `answer`, and `citations` with an exact quote from each passage used.
-- **Checked citations:** each quote is looked up in its passage: ✓ found or ⚠️ not found.
-- **"I don't know":** if even the best chunk scores below `MIN_RELEVANCE`, the app says so
-  without calling the LLM; otherwise the model can set `answerable` to false.
-- **Streaming:** steps, then the answer word by word, in this app and in the CLI.
-- **See and compare:** `python -m app.cli prompts`, the **Answer prompt** picker in the
-  sidebar, and `scripts/compare_prompts.py` to score v1 against v2.
+- **Endpoints:** `POST /chat` (the whole answer as JSON), `POST /chat/stream` (the answer
+  as it is written, as Server-Sent Events), `POST /documents` (upload), `GET /jobs/{id}`,
+  `GET /documents`, `GET /health` and `GET /health/ready`.
+- **Stream or poll:** an answer takes seconds, so it streams. Ingesting takes minutes, so
+  upload answers at once with `202 Accepted` and a job id, and the client polls the job.
+- **Layers:** routes handle HTTP, services do the work, providers talk to OpenAI and the
+  database. Routes are *handed* their service (dependency injection), so the tests run the
+  whole API with a fake LLM.
+- **One contract:** `schemas.py` validates every request (bad ones get `422`) and shapes
+  every response. Every error has the same JSON shape, with a request id.
+- **Safe defaults:** upload size and type limits, file names that can't escape the upload
+  folder, an optional `API_KEY`, and no internal details in error messages.
+- **Try it:** `uv run python -m app.cli serve`, then open http://localhost:8000/docs.
+  This app still calls the graph directly: Section 7 moves it onto the API.
 """
 
 
@@ -140,6 +159,12 @@ def render(settings: Settings, graph) -> None:
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
 
+    st.markdown("#### The API: the layers a request goes through")
+    st.graphviz_chart(pipeline_dot(API_LAYERS, "HTTP REQUEST · uv run python -m app.cli serve"),
+                      width="stretch")
+    st.caption("Each layer only talks to the one beside it. Routes never build an LLM or open "
+               "a database: they are handed a service, and the service is handed its providers.")
+
     st.markdown("#### The LangGraph flow (drawn from the running app)")
     st.graphviz_chart(langgraph_dot(graph), width="stretch")
     st.caption("Dashed gold arrows: the router chooses one. Small talk and general questions → "
@@ -181,4 +206,7 @@ def config_items(settings: Settings) -> list[tuple[str, str]]:
         ("Answer format", "RagAnswer JSON · streamed"),
         ("\"I don't know\" below",
          f"relevance {settings.min_relevance:g}" if settings.reranker == "llm" else "LLM decides"),
+        ("API key", "required" if settings.api_key else "off (local use)"),
+        ("Upload limit", f"{settings.max_upload_mb} MB"),
+        ("Upload folder", settings.upload_dir),
     ]

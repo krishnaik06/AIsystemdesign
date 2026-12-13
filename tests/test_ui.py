@@ -104,5 +104,5 @@ def test_architecture_view_shows_the_design_and_whats_new(offline_app):
     page = " ".join(m.value for m in at.markdown)
     assert "What's different from the previous branch" in page
     charts = at.get("graphviz_chart")
-    assert len(charts) == 3  # ingestion flow, question flow, the live LangGraph graph
+    assert len(charts) == 4  # ingestion, question, API layers, the live LangGraph graph
     assert not at.chat_input  # the chat is hidden in this view

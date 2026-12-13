@@ -11,6 +11,8 @@ __pycache__/
 
 # Local data produced by the app
 storage/
+# Files uploaded through the API (Section 6)
+data/uploads/
 
 # Editors / OS
 .vscode/

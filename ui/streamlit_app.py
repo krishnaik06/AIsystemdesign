@@ -179,7 +179,7 @@ def show_assistant(message: dict) -> None:
 st.markdown(
     f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
     'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
-    '<div class="app-subtitle">DocuMind v0.2 · Section 5 — Generation</div></div></div>',
+    '<div class="app-subtitle">DocuMind v0.2 · Section 6 — API</div></div></div>',
     unsafe_allow_html=True,
 )
 st.divider()

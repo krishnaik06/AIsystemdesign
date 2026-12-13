@@ -8,6 +8,7 @@ DocuMind command line.
     uv run python -m app.cli stats            what's in the vector store
     uv run python -m app.cli reset            delete everything in the vector store
     uv run python -m app.cli prompts [NAME]   list the prompt files, or show one
+    uv run python -m app.cli serve            start the HTTP API (Section 6)
 
     ask and chat can search only part of the knowledge base:
     uv run python -m app.cli ask "Who manages Berlin?" --source northwind_offices.csv
@@ -21,6 +22,9 @@ DocuMind command line.
     Section 5: answers stream in, with checked citations. Compare prompt versions:
     uv run python -m app.cli prompts rag_answer --version v2
     uv run python -m app.cli ask "What's the dress code?" --prompt v1
+
+    Section 6: the same chatbot as an HTTP API. Open http://localhost:8000/docs
+    uv run python -m app.cli serve --reload
 """
 
 import argparse
@@ -177,6 +181,22 @@ def cmd_prompts(name: str | None, version: str) -> None:
     print(f"[human]\n{prompt.human}")
 
 
+def cmd_serve(host: str, port: int, reload: bool) -> None:
+    """Start the FastAPI app with uvicorn, the web server that runs it."""
+    import logging
+
+    import uvicorn
+
+    from app.api.services import MISSING_KEY
+
+    if get_settings().openai_api_key is None:
+        sys.exit(f"❌ {MISSING_KEY}")
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
+    print(f"📡 DocuMind API on http://{host}:{port}  ·  try it: http://{host}:{port}/docs")
+    # "app.api.main:app" as text, not the object: --reload needs to re-import it
+    uvicorn.run("app.api.main:app", host=host, port=port, reload=reload)
+
+
 def filters_from(args) -> dict:
     """--source / --file-type flags → the neutral filter dict used by the graph."""
     filters = {}
@@ -216,6 +236,7 @@ def settings_from(args):
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")  # print emojis safely on Windows consoles
+    sys.stderr.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(prog="documind", description="Chat with your documents.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -236,6 +257,11 @@ def main() -> None:
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
     prompts_parser.add_argument("name", nargs="?", help="e.g. rag_answer")
     prompts_parser.add_argument("--version", default="latest", help="e.g. v1 (default: latest)")
+    serve_parser = commands.add_parser("serve", help="start the HTTP API (FastAPI)")
+    serve_parser.add_argument("--host", default="127.0.0.1",
+                              help="127.0.0.1 = this computer only; 0.0.0.0 = your network too")
+    serve_parser.add_argument("--port", type=int, default=8000)
+    serve_parser.add_argument("--reload", action="store_true", help="restart on code changes")
 
     args = parser.parse_args()
     if args.command == "ingest":
@@ -253,6 +279,8 @@ def main() -> None:
         cmd_reset()
     elif args.command == "prompts":
         cmd_prompts(args.name, args.version)
+    elif args.command == "serve":
+        cmd_serve(args.host, args.port, args.reload)
 
 
 if __name__ == "__main__":

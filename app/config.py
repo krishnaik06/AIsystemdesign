@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     # "I don't know" without asking the LLM to answer.
     min_relevance: float = 3.0
 
+    # ---- API (Section 6) ----
+    # If set, every /chat, /documents and /jobs request must send it in the X-API-Key header.
+    api_key: SecretStr | None = None
+    max_upload_mb: int = 10  # bigger uploads are refused with 413
+    upload_dir: str = "data/uploads"  # where uploaded files are kept, relative to the project
+
 
 @lru_cache
 def get_settings() -> Settings:
