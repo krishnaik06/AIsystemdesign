@@ -40,7 +40,7 @@ from app.api.schemas import (
     ServerInfo,
     SourceOut,
 )
-from app.config import ROOT, QueryTransform, RerankerName, RetrievalMode, Settings
+from app.config import ROOT, QueryTransform, RetrievalMode, Settings
 from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import graph_from_store
@@ -55,6 +55,7 @@ from app.providers.vectorstore import (
     get_vector_store,
     stored_metadatas,
 )
+from app.retrieval.reranker import available_rerankers
 
 log = logging.getLogger("documind.api")
 MISSING_KEY = "OPENAI_API_KEY is not set: copy .env.example to .env and add your key."
@@ -288,7 +289,7 @@ def server_info(services: Services, version: str) -> ServerInfo:
         defaults=services.chat.defaults,
         choices={
             "retrieval_mode": list(typing.get_args(RetrievalMode)),
-            "reranker": list(typing.get_args(RerankerName)),
+            "reranker": available_rerankers(),  # cross-encoder only if its extra is installed
             "query_transform": list(typing.get_args(QueryTransform)),
             "rag_prompt_version": ["latest", *versions("rag_answer")],
         },

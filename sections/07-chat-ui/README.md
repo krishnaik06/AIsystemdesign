@@ -146,6 +146,13 @@ unknown prompt version is `422 unknown_prompt_version`, and an option this serve
 (the cross-encoder without its extra installed) is `400 option_unavailable` with the reason.
 This solves Section 6's exercise 2.
 
+**Don't offer what would fail.** `GET /info` lists the cross-encoder in `choices` only when
+`sentence-transformers` is installed (`available_rerankers()` in
+[reranker.py](../../app/retrieval/reranker.py) checks with `importlib.util.find_spec`, without
+importing torch). So the UI's menu never shows it on a server that can't run it. The `400` stays
+for other clients that send it anyway. After `uv sync --extra rerank`, restart the API and it
+appears in the menu.
+
 **A bad option fails before the stream.** `ChatService.stream()` resolves the graph first and
 only then returns the event generator. If the check ran inside the generator, the `200` would
 already be sent and the error could only travel as an `error` event.

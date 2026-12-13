@@ -24,6 +24,7 @@ from app.api.schemas import ChatOptions, ChatRequest
 from app.api.services import ChatService, DocumentService, Services, build_services
 from app.generation.prompts import versions
 from app.graph.builder import build_graph
+from app.retrieval import reranker
 
 LEAVE = "Every full-time employee receives 24 days of paid leave per calendar year."
 HANDBOOK = "# Leave\n\n## Annual leave\n\n" + LEAVE + "\n"
@@ -328,7 +329,7 @@ def test_info_gives_the_ui_its_menus_and_no_secrets(api_settings):
         response = client.get("/info")
     assert response.status_code == 200
     info = response.json()
-    assert info["choices"]["reranker"] == ["none", "llm", "cross-encoder"]
+    assert info["choices"]["reranker"][:2] == ["none", "llm"]
     assert info["choices"]["rag_prompt_version"] == ["latest", *versions("rag_answer")]
     assert [p["version"] for p in info["prompts"]] == versions("rag_answer")
     assert info["defaults"]["reranker"] is None  # make_client: no defaults given
@@ -337,6 +338,18 @@ def test_info_gives_the_ui_its_menus_and_no_secrets(api_settings):
     assert routed == {"chat", "transform"}  # the router picks one of these
     assert info["api_key_required"] is False and ".md" in info["supported_types"]
     assert "sk-test" not in response.text  # the OpenAI key never leaves the server
+
+
+@pytest.mark.parametrize(("installed", "rerankers"), [
+    (False, ["none", "llm"]),  # the menu doesn't offer what would fail
+    (True, ["none", "llm", "cross-encoder"]),
+])
+def test_info_offers_the_cross_encoder_only_when_installed(api_settings, monkeypatch,
+                                                           installed, rerankers):
+    monkeypatch.setattr(reranker.importlib.util, "find_spec",
+                        lambda name: object() if installed else None)
+    with make_client(api_settings, ["x"]) as client:
+        assert client.get("/info").json()["choices"]["reranker"] == rerankers
 
 
 def test_sources_carry_their_text_relevance_and_the_queries():

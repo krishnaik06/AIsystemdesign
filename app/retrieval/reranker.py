@@ -18,6 +18,7 @@ Two rerankers, one factory (pick with RERANKER in .env):
 | none          | keep the first top_k candidates       | free                         |
 """
 
+import importlib.util
 import re
 from functools import lru_cache
 from typing import Protocol
@@ -120,6 +121,16 @@ RERANKERS = {
         load_cross_encoder(settings.cross_encoder_model)
     ),
 }
+
+
+def available_rerankers() -> list[str]:
+    """The rerankers this installation can run: cross-encoder only with its extra.
+
+    find_spec() checks that the package is installed without importing it (importing
+    torch takes seconds). GET /info uses this, so the UI never offers what would fail.
+    """
+    installed = importlib.util.find_spec("sentence_transformers") is not None
+    return [name for name in RERANKERS if name != "cross-encoder" or installed]
 
 
 def get_reranker(settings: Settings, llm: BaseChatModel) -> Reranker | None:
