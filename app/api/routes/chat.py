@@ -14,6 +14,7 @@ The events, in order:
             {"node": "route", "route": "chat"}   (route also says which way it went)
     token   {"text": " days"}                  new characters of the answer
     done    {ChatResponse}                     the final answer, citations and sources
+                                               (with a session_id: already saved to it)
     error   {"code": ..., "message": ...}      something failed (instead of done)
 
 Why SSE and not WebSockets? The answer flows one way, server → client, and SSE is just
@@ -24,8 +25,9 @@ import json
 import logging
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from app.api.deps import ChatServiceDep
 from app.api.errors import error_body, to_api_error
@@ -44,9 +46,11 @@ def sse(event: str, data: dict) -> str:
 # FastAPI runs a plain `def` route in a worker thread, so one slow answer doesn't
 # freeze the server for everyone else. (An `async def` route doing blocking work would.)
 @router.post("/chat", response_model=ChatResponse)
-def chat(body: ChatRequest, service: ChatServiceDep) -> ChatResponse:
+def chat(body: ChatRequest, service: ChatServiceDep, background: BackgroundTasks) -> ChatResponse:
     """Answer one message. The client waits until the whole answer is ready."""
-    return service.answer(body)
+    response = service.answer(body)
+    background.add_task(service.compact, body)  # Section 8: after the response is sent
+    return response
 
 
 @router.post("/chat/stream", response_class=StreamingResponse,
@@ -70,6 +74,8 @@ def chat_stream(body: ChatRequest, service: ChatServiceDep, request: Request):
             yield sse("error", error_body(error, request)["error"])
 
     # A sync generator: Starlette pulls it in a worker thread, like a `def` route.
+    # background: once the stream has ended, summarize a long conversation (Section 8)
     return StreamingResponse(events(), media_type="text/event-stream",
+                             background=BackgroundTask(service.compact, body),
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})  # nginx: don't buffer

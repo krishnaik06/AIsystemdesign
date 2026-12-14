@@ -36,9 +36,15 @@ from app.api.schemas import (
     GraphEdge,
     GraphInfo,
     Job,
+    MemoryOut,
+    Message,
     PromptInfo,
     ServerInfo,
+    SessionDetail,
+    SessionList,
+    SessionOut,
     SourceOut,
+    StoredMessageOut,
 )
 from app.config import ROOT, QueryTransform, RetrievalMode, Settings
 from app.generation.prompts import load_prompt, versions
@@ -47,6 +53,9 @@ from app.graph.builder import graph_from_store
 from app.ingestion.loaders import SUPPORTED
 from app.ingestion.metadata import source_label
 from app.ingestion.pipeline import ingest
+from app.memory import ConversationMemory, Session, SessionNotFound
+from app.memory.context import count_tokens
+from app.memory.store import InMemorySessionStore
 from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
 from app.providers.vectorstore import (
@@ -68,8 +77,10 @@ class ChatService:
     """Answer one message: all at once (answer) or piece by piece (stream)."""
 
     def __init__(self, graph, make_graph: Callable[[dict], object] | None = None,
-                 defaults: ChatOptions | None = None):
+                 defaults: ChatOptions | None = None, memory: ConversationMemory | None = None):
         self.graph = graph  # built once at startup, shared by every request
+        # Section 8: stored conversations. (Default: kept in RAM, never summarized.)
+        self.memory = memory or ConversationMemory(InMemorySessionStore())
         # Section 7: a request may pick other retrieval options (ChatOptions).
         # make_graph(overrides) builds a graph with them; each one is built once, kept,
         # and shared by every later request that picks the same options.
@@ -100,11 +111,26 @@ class ChatService:
                     raise ApiError(400, "option_unavailable", str(error)) from error
             return self._graphs[key]
 
-    @staticmethod
-    def initial_state(request: ChatRequest) -> dict:
-        roles = {"user": HumanMessage, "assistant": AIMessage}
-        state = {"question": request.message,
-                 "history": [roles[m.role](m.content) for m in request.history]}
+    def history(self, request: ChatRequest) -> list:
+        """The conversation so far: from the session (Section 8) or sent by the client."""
+        if request.session_id is None:
+            roles = {"user": HumanMessage, "assistant": AIMessage}
+            return [roles[m.role](m.content) for m in request.history]
+        if request.history:
+            raise ApiError(422, "history_and_session",
+                           "Send a session_id or a history, not both: the session has the "
+                           "history.")
+        return self.memory.history(self.session(request.session_id))
+
+    def session(self, session_id: str) -> Session:
+        try:
+            return self.memory.load(session_id)
+        except SessionNotFound:
+            raise ApiError(404, "session_not_found",
+                           f"No session {session_id}: create one with POST /sessions.") from None
+
+    def initial_state(self, request: ChatRequest) -> dict:
+        state = {"question": request.message, "history": self.history(request)}
         if request.filters and request.filters.as_dict():
             state["filters"] = request.filters.as_dict()
         return state
@@ -130,19 +156,37 @@ class ChatService:
             queries=result.get("queries") or [],
         )
 
+    def remember(self, request: ChatRequest, response: ChatResponse) -> ChatResponse:
+        """Save the finished turn to its session, if it has one."""
+        if request.session_id:
+            self.memory.remember(request.session_id, request.message, response.answer)
+            response.session_id = request.session_id
+        return response
+
+    def compact(self, request: ChatRequest) -> None:
+        """Summarize a long conversation. Runs AFTER the response is sent (a background
+        task), so nobody waits for it. If it fails, the next turn simply tries again."""
+        if request.session_id:
+            try:
+                self.memory.compact(request.session_id)
+            except Exception:
+                log.exception("summarizing session %s failed", request.session_id[:8])
+
     def answer(self, request: ChatRequest) -> ChatResponse:
         graph = self.graph_for(request)
-        return self.to_response(graph.invoke(self.initial_state(request)))
+        result = graph.invoke(self.initial_state(request))
+        return self.remember(request, self.to_response(result))
 
     def stream(self, request: ChatRequest) -> Iterator[tuple[str, dict]]:
         """(event name, data) pairs: step… token… done. routes/chat.py sends them as SSE."""
-        # Not a generator itself: a bad option raises HERE, while the route can still
-        # answer with a 4xx status. Inside the stream it could only be an error event.
-        return self._events(self.graph_for(request), request)
+        # Not a generator itself: a bad option or an unknown session raises HERE, while
+        # the route can still answer with a 4xx status. Inside the stream it could only be
+        # an error event.
+        return self._events(self.graph_for(request), request, self.initial_state(request))
 
-    def _events(self, graph, request: ChatRequest) -> Iterator[tuple[str, dict]]:
+    def _events(self, graph, request: ChatRequest, state: dict) -> Iterator[tuple[str, dict]]:
         shown = ""
-        for event in stream_graph(graph, self.initial_state(request)):
+        for event in stream_graph(graph, state):
             if event.kind == "step":
                 step = {"node": event.node}
                 if event.node == "route":  # which way it went: the UI says what comes next
@@ -152,7 +196,53 @@ class ChatService:
                 yield "token", {"text": event.data[len(shown):]}  # only the new characters
                 shown = event.data
             elif event.kind == "done":
-                yield "done", self.to_response(event.data).model_dump()
+                # Saved only once the answer is complete: a failed turn isn't remembered
+                response = self.remember(request, self.to_response(event.data))
+                yield "done", response.model_dump()
+
+
+# ---------------------------------------------------------------
+# Sessions (Section 8): the conversations ChatService remembers
+# ---------------------------------------------------------------
+class SessionService:
+    """Create, list, read and delete stored conversations. Shares ChatService's memory."""
+
+    def __init__(self, memory: ConversationMemory):
+        self.memory = memory
+
+    def create(self, title: str = "") -> SessionOut:
+        return self.out(self.memory.start(title))
+
+    def list(self, limit: int) -> SessionList:
+        return SessionList(sessions=[self.out(s) for s in self.memory.store.list(limit)])
+
+    def get(self, session_id: str) -> SessionDetail:
+        try:
+            session = self.memory.load(session_id)
+        except SessionNotFound:
+            raise ApiError(404, "session_not_found", f"No session {session_id}.") from None
+        window = self.memory.history(session)  # exactly what the next prompt gets
+        roles = {"human": "user", "ai": "assistant"}
+        return SessionDetail(
+            **self.out(session).model_dump(),
+            messages=[StoredMessageOut(role=m.role, content=m.content, created_at=m.created_at)
+                      for m in session.messages],
+            memory=MemoryOut(
+                summary=session.summary, summarized=session.summarized,
+                window=[Message(role=roles[m.type], content=m.content)
+                        for m in window if m.type in roles],  # the summary is shown above
+                window_tokens=count_tokens(window), max_tokens=self.memory.max_tokens,
+                summarize_after=self.memory.summarize_after,
+                keep_recent=self.memory.keep_recent))
+
+    def delete(self, session_id: str) -> None:
+        if not self.memory.store.delete(session_id):
+            raise ApiError(404, "session_not_found", f"No session {session_id}.")
+
+    @staticmethod
+    def out(session: Session) -> SessionOut:
+        return SessionOut(id=session.id, title=session.title or "New conversation",
+                          created_at=session.created_at, updated_at=session.updated_at)
 
 
 # ---------------------------------------------------------------
@@ -244,9 +334,14 @@ class Services:
     chat: ChatService
     documents: DocumentService
 
+    @property
+    def sessions(self) -> SessionService:
+        return SessionService(self.chat.memory)  # the same memory the chat uses
+
 
 def build_services(settings: Settings, llm: BaseChatModel | None = None,
-                   vector_store: VectorStore | None = None) -> Services:
+                   vector_store: VectorStore | None = None,
+                   memory: ConversationMemory | None = None) -> Services:
     """Create the providers (unless given: tests pass fakes), then the services."""
     if llm is None and settings.openai_api_key is None:
         # Fail at startup with a clear message, not at the first question with a traceback
@@ -254,6 +349,7 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
     llm = llm or get_llm(settings)
     if vector_store is None:
         vector_store = get_vector_store(settings, get_embeddings(settings))
+    memory = memory or ConversationMemory.from_settings(settings, llm)  # SESSION_STORE
 
     def make_graph(overrides: dict):
         """The same store and LLM, other retrieval settings (a request's ChatOptions)."""
@@ -262,13 +358,21 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
     return Services(
         settings=settings,
         chat=ChatService(graph_from_store(vector_store, llm, settings), make_graph,
-                         defaults=default_options(settings)),
+                         defaults=default_options(settings), memory=memory),
         documents=DocumentService(vector_store, settings, llm),
     )
 
 
 def default_options(settings: Settings) -> ChatOptions:
     return ChatOptions(**{name: getattr(settings, name) for name in ChatOptions.model_fields})
+
+
+def session_store_label(s: Settings) -> str:
+    """Where conversations are kept, for display: no passwords (postgres_url has one)."""
+    where = {"memory": "in RAM: lost on restart", "sqlite": s.sqlite_path,
+             "redis": f"{s.redis_url.split('@')[-1]} · TTL {s.session_ttl_days} days",
+             "postgres": "server"}[s.session_store]
+    return f"{s.session_store} ({where})"
 
 
 def server_info(services: Services, version: str) -> ServerInfo:
@@ -285,6 +389,9 @@ def server_info(services: Services, version: str) -> ServerInfo:
             "contextual_chunks": s.contextual_chunks,
             "top_k": str(s.top_k), "fetch_k": str(s.fetch_k),
             "min_relevance": f"{s.min_relevance:g}", "upload_dir": s.upload_dir,
+            "session_store": session_store_label(s),
+            "memory": f"{s.history_max_tokens} tokens · summarize after {s.summarize_after} "
+                      f"· keep {s.keep_recent}",
         },
         defaults=services.chat.defaults,
         choices={

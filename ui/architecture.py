@@ -16,13 +16,13 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 7 · Chat UI on the API"
-BRANCH = "07-chat-ui"
-PREVIOUS = "06-api"  # the branch before this one (None: this is the first)
+SECTION = "Section 8 · Conversational memory"
+BRANCH = "08-memory"
+PREVIOUS = "07-chat-ui"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf .docx .html .csv\nUI → POST /documents · CLI", True),
+    ("Files", ".md .txt .pdf .docx .html .csv\nUI → POST /documents · CLI", False),
     ("Loaders", "LOADERS registry\n+ clean text", False),
     ("Chunker", "fixed · recursive\n· markdown", False),
     ("Context", "optional: title › section\nor an LLM sentence", False),
@@ -30,22 +30,33 @@ INGESTION = [
     ("Vector store", "Chroma or Qdrant\nUUID ids", False),
 ]
 QUERY = [
-    ("Question", "UI → POST /chat/stream\n+ history + options", True),
+    ("Question", "UI → POST /chat/stream\n+ session_id + options", True),
+    ("Memory", "summary + latest messages\nwithin the token budget", True),
     ("Transform", "rewrite · multi-query\n· HyDE · decompose", False),
     ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", False),
     ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", False),
     ("Generator", "versioned prompt file\n→ RagAnswer (JSON)", False),
-    ("Answer", "streamed · quotes checked\n· or \"I don't know\"", False),
+    ("Answer", "streamed · quotes checked\n→ saved to the session", True),
+]
+# Section 8: what happens to the conversation around each answer.
+MEMORY = [
+    ("Load", "the session's messages\n+ its summary", True),
+    ("Window", "summary first, then the\nlatest messages that fit", True),
+    ("Graph", "route · rewrite · retrieve\n· generate (unchanged)", False),
+    ("Save", "question + answer\nappended to the session", True),
+    ("Summarize", "after the response, only\nif the session is long", True),
+    ("Session store", "memory · sqlite · redis\n· postgres", True),
 ]
 GOLD_NODES: set[str] = set()  # LangGraph nodes new or changed here (none: same graph)
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
-    ("Streamlit UI", "ui/streamlit_app.py\n→ ui/client.py (httpx)", True),
+    ("Streamlit UI", "ui/streamlit_app.py\n→ ui/client.py (httpx)", False),
     ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", False),
-    ("Routes", "/chat/stream · /documents\n+ GET /info · DELETE /documents", True),
-    ("Services", "ChatService: one graph\nper set of options", True),
+    ("Routes", "/chat/stream · /documents\n+ /sessions (Section 8)", True),
+    ("Services", "ChatService · SessionService\n→ ConversationMemory", True),
     ("Graph + providers", "Sections 1-5, unchanged\nOpenAI · vector store", False),
+    ("Session store", "SESSION_STORE\nsqlite · redis · postgres", True),
 ]
 
 MODULES = [
@@ -65,15 +76,20 @@ MODULES = [
     ("Generator", "app/generation/generator.py", "Router, chat reply, and the RagAnswer schema"),
     ("Citations", "app/generation/citations.py", "Is each quote really in the passage it cites?"),
     ("Streaming", "app/generation/streaming.py", "Steps + the answer as it is written (CLI, UI)"),
+    ("Session store", "app/memory/store.py", "Conversations: memory · sqlite · redis · postgres"),
+    ("Context window", "app/memory/context.py", "Summary + latest messages, within the budget"),
+    ("Memory", "app/memory/conversation.py", "load · history · remember · compact (summarize)"),
+    ("Summary prompt", "prompts/summary.v1.yaml", "Folds older messages into the running summary"),
     ("Graph", "app/graph/", "generate: weak context → \"I don't know\" with no LLM call"),
     ("API app", "app/api/main.py", "create_app(): startup, middleware, routes"),
-    ("API routes", "app/api/routes/", "chat (JSON + SSE), documents + jobs, health"),
+    ("API routes", "app/api/routes/", "chat (JSON + SSE), sessions, documents + jobs, health"),
     ("API schemas", "app/api/schemas.py", "Every request and response body, validated"),
     ("API services", "app/api/services.py", "The work behind the routes: no HTTP inside"),
     ("API wiring", "app/api/deps.py", "Hands each route its service · X-API-Key check"),
     ("API errors", "app/api/errors.py", "Every failure → {error: {code, message, request_id}}"),
     ("API info", "app/api/routes/info.py", "GET /info: settings, menus, prompts, graph"),
-    ("CLI", "app/cli.py", "ask, ingest, serve: calls the graph directly"),
+    ("CLI", "app/cli.py", "ask, chat (remembered), sessions, ingest, serve"),
+    ("Memory view", "ui/memory_view.py", "🧠 Memory: what the model sees of this conversation"),
     ("UI", "ui/streamlit_app.py", "This app: input and output only, over HTTP"),
     ("UI client", "ui/client.py", "Every call the UI makes: one method per endpoint"),
     ("API client", "scripts/api_client.py", "Streams an answer over HTTP; uploads and polls"),
@@ -81,21 +97,22 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Section 6 built the API; Section 7 moves this app onto it.** The Streamlit app is now a
-*client*: it imports nothing from `app/`, and every action is an HTTP call.
+**Section 7 put this app on the API; Section 8 gives the API a memory.** The server now
+keeps each conversation, so the app sends only the new message and a `session_id`.
 
-- **Thin UI:** `ui/client.py` has one method per endpoint. Answers stream from
-  `POST /chat/stream`, uploads go to `POST /documents` and the app polls the job, and the
-  sidebar lists `GET /documents`. A test checks that `ui/` never imports `app/`.
-- **The API grew what the UI needs:** `GET /info` (settings, menus, prompts, the graph),
-  `DELETE /documents`, per-request `options` (search, reranker, transform, prompt), and
-  sources that carry their text and relevance.
-- **Menus come from the server:** add a prompt version on the server and it shows up
-  here, with no change to the UI.
-- **Errors are handled, not crashed on:** API down → how to start it; bad option → the
-  API's message; a failure mid-answer → shown in the chat.
-- **Two programs:** `uv run python -m app.cli serve` (port 8000), then
-  `uv run streamlit run ui/streamlit_app.py` (port 8501).
+- **Sessions:** `POST /sessions` starts one; `GET /sessions` lists them (the sidebar);
+  `GET /sessions/{id}` returns the transcript and what the model will see; `DELETE`
+  forgets it. The CLI's `chat` saves to the same store and can be resumed.
+- **Four stores, one interface:** `SESSION_STORE=memory | sqlite | redis | postgres`.
+  SQLite is the default (a file, no server); Redis expires old conversations itself.
+- **Context engineering:** a prompt never gets the whole conversation. It gets a summary
+  of the older messages, then the latest ones word for word, within
+  `HISTORY_MAX_TOKENS`. See it in the 🧠 Memory view.
+- **Summaries after the answer:** once more than `SUMMARIZE_AFTER` messages are not yet
+  summarized, a background task folds the oldest into the summary
+  (`prompts/summary.v1.yaml`). Nobody waits for it.
+- **Follow-ups still work:** the `rewrite` step (Section 4) reads this history, so
+  "and for part-timers?" becomes a full question before the search.
 """
 
 
@@ -160,6 +177,12 @@ def render(info: dict, options: dict) -> None:
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
 
+    st.markdown("#### Memory around every answer (Section 8)")
+    st.graphviz_chart(pipeline_dot(MEMORY, "EVERY TURN · the server keeps the conversation"),
+                      width="stretch")
+    st.caption("The client sends only the new message and its session_id. The transcript is "
+               "kept whole; only what goes into the PROMPT is trimmed and summarized.")
+
     st.markdown("#### This app and the API: two programs, one HTTP boundary")
     st.graphviz_chart(pipeline_dot(API_LAYERS, "EVERY CLICK · port 8501 → HTTP → port 8000"),
                       width="stretch")
@@ -219,4 +242,6 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
         ("API key", "required" if info["api_key_required"] else "off (local use)"),
         ("Upload limit", f"{info['max_upload_mb']} MB"),
         ("Upload folder", server["upload_dir"]),
+        ("Conversations", server["session_store"]),
+        ("Memory", server["memory"]),
     ]

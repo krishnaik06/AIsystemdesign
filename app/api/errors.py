@@ -11,6 +11,7 @@ bug report leads straight to the log.
 |--------------------------------------|--------|----------------------------|
 | bad request body (schemas.py)        | 422    | invalid_request            |
 | our own checks (ApiError)            | 4xx    | e.g. unsupported_file_type |
+| unknown session (Section 8)          | 404    | session_not_found          |
 | OpenAI: rate limit                   | 429    | llm_rate_limited           |
 | OpenAI: wrong or missing key         | 502    | llm_auth_failed            |
 | OpenAI: down or too slow             | 503    | llm_unavailable            |

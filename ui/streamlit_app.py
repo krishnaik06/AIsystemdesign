@@ -8,6 +8,9 @@ Run, in two terminals:
 Section 7: the UI is a CLIENT of the API. It imports nothing from app/: every answer,
 upload and setting comes over HTTP through ui/client.py. It only collects input and
 shows output; all the real work happens behind the API.
+Section 8: the API keeps each conversation (a session). The app sends only the new
+message with its session_id, lists past conversations, and shows what the model
+remembers (🧠 Memory).
 Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
@@ -24,6 +27,7 @@ import streamlit as st  # noqa: E402
 
 from ui import client as api  # noqa: E402
 from ui.architecture import render as render_architecture  # noqa: E402
+from ui.memory_view import render as render_memory  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 LOGO = ROOT / "ui" / "assets" / "logo.png"
@@ -73,9 +77,28 @@ def get_client() -> api.DocuMindClient:
     return api.connect()
 
 
-def to_history(messages: list[dict]) -> list[dict]:
-    """The chat on screen → the history the API expects. Error notes are not sent."""
-    return [{"role": m["role"], "content": m["content"]} for m in messages if not m.get("error")]
+def open_session(session_id: str | None, messages: list[dict] | None = None) -> None:
+    """Show this conversation (None: a new one, created on the first question)."""
+    st.session_state.session_id = session_id
+    st.session_state.messages = messages or []
+    if session_id:
+        st.query_params["session"] = session_id  # in the URL: a refresh keeps it
+    else:
+        st.query_params.pop("session", None)
+
+
+def load_session(client: api.DocuMindClient, session_id: str) -> None:
+    """Open a stored conversation: its messages come from the server."""
+    try:
+        session = client.session(session_id)
+    except api.ApiError as error:
+        if error.code != "session_not_found":
+            raise
+        st.session_state.notice = "That conversation no longer exists: starting a new one."
+        open_session(None)
+        return
+    open_session(session_id, [{"role": m["role"], "content": m["content"]}
+                              for m in session["messages"]])
 
 
 def source_line(source: dict) -> str:
@@ -189,18 +212,40 @@ try:
     info = client.info()  # settings, menus, prompts, the graph (GET /info)
     kb = client.documents()  # what's in the knowledge base (GET /documents)
 except api.ApiError as error:
-    header("DocuMind · Section 7 — Chat UI on the API")
+    header("DocuMind · Section 8 — Conversational memory")
     cannot_connect(error)
 
-header(f"DocuMind v{info['version']} · Section 7 — Chat UI on the API")
+header(f"DocuMind v{info['version']} · Section 8 — Conversational memory")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []  # [{"role", "content", "seconds", "sources", ...}]
+    st.session_state.session_id = None  # the server's id for this conversation
+    if session_id := st.query_params.get("session"):  # the page was refreshed
+        load_session(client, session_id)
 
 # ---------------------------------------------------------------
 # Sidebar: knowledge base
 # ---------------------------------------------------------------
 with st.sidebar:
+    # Section 8: conversations live on the server, so they can be listed and reopened
+    st.markdown("### Conversations")
+    if st.button("➕ New conversation", width="stretch"):
+        open_session(None)
+        st.rerun()
+    for past in client.sessions(limit=8):
+        current = past["id"] == st.session_state.session_id
+        if st.button(past["title"], key=f"session-{past['id']}", width="stretch",
+                     type="primary" if current else "secondary") and not current:
+            load_session(client, past["id"])
+            st.rerun()
+    if st.session_state.session_id and st.button("🗑️ Delete this conversation",
+                                                 width="stretch"):
+        client.delete_session(st.session_state.session_id)  # DELETE /sessions/{id}
+        open_session(None)
+        st.rerun()
+    if notice := st.session_state.pop("notice", None):
+        st.warning(notice)
+
     st.markdown("### Knowledge Base")
     supported = info["supported_types"]
     uploads = st.file_uploader(
@@ -241,16 +286,13 @@ with st.sidebar:
     # Metadata filter: search only the chosen files (none chosen = search everything)
     search_in = st.multiselect("Search only in", files, placeholder="All documents")
 
-    if st.button("Clear Conversation", width="stretch"):
-        st.session_state.messages = []
-        st.rerun()
-
     with st.expander("Settings"):
         server = info["settings"]
         st.caption(f"API: `{api.UiSettings().api_url}` · v{info['version']}")
         st.caption(f"Model: `{server['llm_model']}`  \nEmbeddings: `{server['embedding_model']}`")
         st.caption(f"Vector DB: `{server['vector_store']}` · collection `{server['collection']}`")
         st.caption(f"Chunking: `{server['chunking']}` · top-k {server['top_k']}")
+        st.caption(f"Conversations: `{server['session_store']}`  \nMemory: `{server['memory']}`")
         if st.button("🗑️ Clear knowledge base", width="stretch"):
             client.clear()  # DELETE /documents
             st.rerun()
@@ -290,11 +332,15 @@ with st.sidebar:
 # ---------------------------------------------------------------
 # Chat, or the Architecture view
 # ---------------------------------------------------------------
-view = st.radio("View", ["💬 Chat", "🏗️ Architecture"], horizontal=True,
+view = st.radio("View", ["💬 Chat", "🧠 Memory", "🏗️ Architecture"], horizontal=True,
                 label_visibility="collapsed")
 if view == "🏗️ Architecture":
     render_architecture(info, options)  # how the app is built (ui/architecture.py)
     st.stop()  # don't show the chat below
+if view == "🧠 Memory":  # Section 8: what the model will see of this conversation
+    sid = st.session_state.session_id
+    render_memory(client.session(sid) if sid else None)  # GET /sessions/{id}
+    st.stop()
 
 for message in st.session_state.messages:
     if message["role"] == "user":
@@ -310,9 +356,16 @@ if kb["total_chunks"] == 0 and not st.session_state.messages:
     )
 
 if question := st.chat_input("Ask anything, or ask about your documents..."):
+    started = st.session_state.session_id is None
+    if started:  # the first question: start a conversation
+        try:
+            open_session(client.create_session()["id"])  # POST /sessions
+        except api.ApiError as error:
+            cannot_connect(error)
     body = {
         "message": question,
-        "history": to_history(st.session_state.messages),  # the conversation BEFORE this
+        # Section 8: no history. The server has the conversation and adds this turn to it.
+        "session_id": st.session_state.session_id,
         "filters": {"source": search_in} if search_in else None,  # only these files
         "options": options,  # the retrieval settings picked in the sidebar
     }
@@ -355,3 +408,5 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
         st.session_state.messages.append(reply)
         with live.container():  # the same place, so the layout matches the next run
             assistant_body(reply)
+    if started:
+        st.rerun()  # redraw the sidebar: the new conversation joins the list

@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]  # the project folder
@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]  # the project folder
 RetrievalMode = Literal["vector", "hybrid"]
 RerankerName = Literal["none", "llm", "cross-encoder"]
 QueryTransform = Literal["none", "rewrite", "multi-query", "hyde", "decompose"]
+# Section 8: where conversations are kept.
+SessionStoreName = Literal["memory", "sqlite", "redis", "postgres"]
 
 
 class Settings(BaseSettings):
@@ -79,6 +81,33 @@ class Settings(BaseSettings):
     api_key: SecretStr | None = None
     max_upload_mb: int = 10  # bigger uploads are refused with 413
     upload_dir: str = "data/uploads"  # where uploaded files are kept, relative to the project
+
+    # ---- Memory (Section 8) ----
+    # Where conversations are kept:
+    #   memory    in the server process: gone when it restarts (tests, quick demos)
+    #   sqlite    a file on disk (sqlite_path): survives restarts, no server to run
+    #   redis     a Redis server (redis_url): fast, shared by several API servers, and
+    #             old conversations expire on their own. Needs `uv sync --extra redis`
+    #   postgres  a Postgres server (postgres_url): durable and queryable, like the rest
+    #             of a company's data. Needs `uv sync --extra postgres`
+    session_store: SessionStoreName = "sqlite"
+    sqlite_path: str = "storage/sessions.db"  # relative to the project
+    redis_url: str = "redis://localhost:6379/0"
+    session_ttl_days: int = 30  # redis: a conversation untouched this long is deleted
+    # postgresql://user:password@localhost:5432/documind (a secret: it holds a password)
+    postgres_url: SecretStr | None = None
+    # Context engineering: how much of a conversation goes into each prompt.
+    history_max_tokens: int = 1500  # the conversation's budget in a prompt (about 1,100 words)
+    summarize_after: int = 10  # this many messages not yet summarized → summarize the oldest
+    keep_recent: int = 4  # ...but always keep the latest messages word for word
+
+    @model_validator(mode="after")
+    def check_memory(self) -> "Settings":
+        if not 0 < self.keep_recent < self.summarize_after:
+            raise ValueError("KEEP_RECENT must be at least 1 and below SUMMARIZE_AFTER")
+        if self.session_store == "postgres" and self.postgres_url is None:
+            raise ValueError("SESSION_STORE=postgres needs POSTGRES_URL")
+        return self
 
 
 @lru_cache

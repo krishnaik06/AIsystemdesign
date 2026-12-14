@@ -8,7 +8,7 @@ create_app() puts the pieces together:
     lifespan      build the services ONCE at startup (graph, vector store, OpenAI client)
     middleware    give every request an id (X-Request-ID) and log how long it took
     errors        every failure → one JSON shape (errors.py)
-    routes        /health (open) · /chat, /documents, /jobs, /info (behind API_KEY, if set)
+    routes        /health (open) · /chat, /sessions, /documents, /jobs, /info (API_KEY)
 """
 
 import logging
@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, Request
 from app import __version__
 from app.api.deps import require_api_key
 from app.api.errors import add_error_handlers
-from app.api.routes import chat, documents, health, info
+from app.api.routes import chat, documents, health, info, sessions
 from app.api.services import Services, build_services
 from app.config import get_settings
 
@@ -61,6 +61,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     app.include_router(health.router)
     protected = [Depends(require_api_key)]
     app.include_router(chat.router, dependencies=protected)
+    app.include_router(sessions.router, dependencies=protected)
     app.include_router(documents.router, dependencies=protected)
     app.include_router(info.router, dependencies=protected)
     return app

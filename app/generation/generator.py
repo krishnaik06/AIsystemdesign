@@ -5,13 +5,19 @@ from typing import Literal
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.json import parse_json_markdown
 from pydantic import BaseModel, Field, ValidationError
 
-from app.generation.prompts import CHAT_PROMPT, ROUTER_PROMPT, format_context, get_prompt
+from app.generation.prompts import (
+    CHAT_PROMPT,
+    ROUTER_PROMPT,
+    SUMMARY_PROMPT,
+    format_context,
+    get_prompt,
+)
 
 HISTORY_LIMIT = 10  # only the last 10 messages go into the prompt (keeps prompts small)
 NO_ANSWER = "I don't know based on the documents."
@@ -20,7 +26,11 @@ Route = Literal["documents", "chat"]
 
 
 def recent(history: list[BaseMessage] | None) -> list[BaseMessage]:
-    return (history or [])[-HISTORY_LIMIT:]
+    """The last HISTORY_LIMIT messages. A leading summary (Section 8) is always kept."""
+    history = history or []
+    if history and isinstance(history[0], SystemMessage):
+        return [history[0], *history[1:][-HISTORY_LIMIT:]]
+    return history[-HISTORY_LIMIT:]
 
 
 def classify_question(
@@ -84,6 +94,14 @@ def parse_answer(text: str) -> RagAnswer:
             answer=text,
             citations=[Citation(passage=n, quote="") for n in numbers],
         )
+
+
+def summarize_conversation(llm: BaseChatModel, summary: str, messages: list[BaseMessage]) -> str:
+    """Section 8: the running summary so far + older messages → one updated summary."""
+    text = "\n".join(f"{'User' if m.type == 'human' else 'Assistant'}: {m.content}"
+                     for m in messages)
+    chain = SUMMARY_PROMPT | llm | StrOutputParser()
+    return chain.invoke({"summary": summary or "(none yet)", "messages": text}).strip()
 
 
 def generate_answer(

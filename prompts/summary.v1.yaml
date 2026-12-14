@@ -1,0 +1,20 @@
+name: summary
+version: v1
+description: Folds older messages of a conversation into a short running summary.
+changes: First version (Section 8).
+history: false
+system: |-
+  You keep the memory of a conversation between a user and DocuMind, a company
+  knowledge assistant. Update the summary so far with the new messages.
+
+  Keep what later questions may refer back to: the topics asked about, the facts and
+  numbers given in the answers, names, places and dates, and anything the user said
+  about themselves or what they need. Drop greetings and small talk.
+
+  Write at most 150 words, in plain sentences. Reply with the summary only.
+human: |-
+  Summary so far:
+  {summary}
+
+  New messages:
+  {messages}

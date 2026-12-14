@@ -81,6 +81,22 @@ class DocuMindClient:
         """GET /jobs/{id}: queued → running → done (or failed)."""
         return self._call("GET", f"/jobs/{job_id}").json()
 
+    # ---- conversations (Section 8): kept by the server ----
+    def create_session(self, title: str = "") -> dict:
+        """POST /sessions: a new conversation → {"id", "title", ...}."""
+        return self._call("POST", "/sessions", json={"title": title}).json()
+
+    def sessions(self, limit: int = 20) -> list[dict]:
+        """GET /sessions: the most recently used conversations first."""
+        return self._call("GET", "/sessions", params={"limit": limit}).json()["sessions"]
+
+    def session(self, session_id: str) -> dict:
+        """GET /sessions/{id}: every message, and `memory`: what the LLM will see."""
+        return self._call("GET", f"/sessions/{session_id}").json()
+
+    def delete_session(self, session_id: str) -> None:
+        self._call("DELETE", f"/sessions/{session_id}")
+
     def chat_stream(self, body: dict) -> Iterator[tuple[str, dict]]:
         """POST /chat/stream: yield (event, data) as each Server-Sent Event arrives."""
         try:

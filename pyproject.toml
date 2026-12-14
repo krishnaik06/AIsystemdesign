@@ -1,6 +1,6 @@
 [project]
 name = "documind"
-version = "0.2.0"
+version = "0.3.0"
 description = "DocuMind: a RAG chatbot built step by step in the AI System Design course"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,9 +27,19 @@ dependencies = [
 rerank = [
     "sentence-transformers>=3.0",
 ]
+# Section 8: keep conversations in Redis or Postgres instead of the local SQLite file.
+#   uv sync --extra redis        SESSION_STORE=redis
+#   uv sync --extra postgres     SESSION_STORE=postgres
+redis = [
+    "redis>=5",
+]
+postgres = [
+    "psycopg[binary]>=3.2",
+]
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.26",  # Section 8: test the Redis session store without a Redis server
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]

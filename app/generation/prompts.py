@@ -98,6 +98,7 @@ HYDE_PROMPT = get_prompt("hyde")
 DECOMPOSE_PROMPT = get_prompt("decompose")
 RERANK_PROMPT = get_prompt("rerank")  # Section 4: the LLM reranker
 CONTEXT_PROMPT = get_prompt("context")  # Section 4: contextual chunks
+SUMMARY_PROMPT = get_prompt("summary")  # Section 8: conversation memory
 # The answer prompt has several versions: generator.py loads the chosen one
 # (RAG_PROMPT_VERSION in .env).
 

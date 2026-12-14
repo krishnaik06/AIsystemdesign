@@ -4,7 +4,7 @@ DocuMind command line.
     uv run python -m app.cli ingest [PATH]    load documents (default: data/sample)
     uv run python -m app.cli inspect [PATH]   show the chunks, without storing them
     uv run python -m app.cli ask "QUESTION"   ask one question
-    uv run python -m app.cli chat             interactive chat
+    uv run python -m app.cli chat             interactive chat (remembered: Section 8)
     uv run python -m app.cli stats            what's in the vector store
     uv run python -m app.cli reset            delete everything in the vector store
     uv run python -m app.cli prompts [NAME]   list the prompt files, or show one
@@ -25,12 +25,16 @@ DocuMind command line.
 
     Section 6: the same chatbot as an HTTP API. Open http://localhost:8000/docs
     uv run python -m app.cli serve --reload
+
+    Section 8: chat remembers. Each conversation is saved (SESSION_STORE) and can be resumed:
+    uv run python -m app.cli chat --trace            # --trace also shows the memory
+    uv run python -m app.cli sessions                # the saved conversations
+    uv run python -m app.cli sessions ID             # one of them: summary and window
+    uv run python -m app.cli chat --session ID       # carry on where you left off
 """
 
 import argparse
 import sys
-
-from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import ROOT, get_settings
 from app.generation.prompts import PROMPT_DIR, load_prompt, versions
@@ -38,7 +42,10 @@ from app.generation.streaming import stream_graph
 from app.graph.builder import create_graph
 from app.ingestion.metadata import source_label
 from app.ingestion.pipeline import chunk_path, ingest
+from app.memory import ConversationMemory, Session, SessionNotFound
+from app.memory.context import count_tokens
 from app.providers.embeddings import get_embeddings
+from app.providers.llm import get_llm
 from app.providers.vectorstore import clear_vector_store, get_vector_store, stored_metadatas
 
 
@@ -135,16 +142,66 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False) 
     return result["answer"]
 
 
-def cmd_chat(filters=None, settings=None, trace=False) -> None:
-    graph = create_graph(settings or get_settings())  # build once, reuse for every message
-    history = []  # the conversation so far, so the bot remembers context
+def print_memory(memory: ConversationMemory, session: Session, history) -> None:
+    """--trace: what the LLM will see of the conversation (Section 8)."""
+    words = [m for m in history if m.type != "system"]
+    print(f"  memory     → {len(session.messages)} messages stored · "
+          f"summary covers {session.summarized} · window: {len(words)} messages, "
+          f"~{count_tokens(history)}/{memory.max_tokens} tokens")
+
+
+def cmd_chat(filters=None, settings=None, trace=False, session_id=None) -> None:
+    settings = settings or get_settings()
+    graph = create_graph(settings)  # build once, reuse for every message
+    # Section 8: the conversation is kept in SESSION_STORE, not in a Python list, so it
+    # survives quitting and can be resumed (and read by the API: the same store).
+    memory = ConversationMemory.from_settings(settings, get_llm(settings))
+    try:
+        session = memory.load(session_id) if session_id else memory.start()
+    except SessionNotFound:
+        sys.exit(f"❌ No saved conversation {session_id}. See: uv run python -m app.cli sessions")
     print("DocuMind is ready. Chat, or ask about your documents (type 'exit' to quit).")
+    print(f"💾 Conversation {session.id} · {settings.session_store}"
+          + (f" · resuming {len(session.messages)} messages" if session.messages else ""))
     if filters:
         print(f"Searching only: {filters}")
     while (question := input("\n🧑 You: ").strip()).lower() not in {"exit", "quit"}:
         if question:
+            session = memory.load(session.id)
+            history = memory.history(session)  # summary + latest messages, in budget
+            if trace:
+                print("\n🧠 Memory")
+                print_memory(memory, session, history)
             answer = cmd_ask(question, graph, history, filters, trace)
-            history += [HumanMessage(question), AIMessage(answer)]
+            memory.remember(session.id, question, answer)
+            if memory.compact(session.id) and trace:  # long? fold the oldest into a summary
+                print("\n🧠 Summarized the older messages (the next prompt gets the summary)")
+    print(f"\nResume later: uv run python -m app.cli chat --session {session.id}")
+
+
+def cmd_sessions(session_id: str | None) -> None:
+    """List saved conversations, or show one: its summary and its window."""
+    settings = get_settings()
+    memory = ConversationMemory.from_settings(settings, llm=None)  # reading: no LLM needed
+    if session_id is None:
+        sessions = memory.store.list()
+        print(f"{len(sessions)} conversation(s) in {settings.session_store}, newest first:")
+        for s in sessions:
+            print(f"  {s.id}  {s.updated_at[:16].replace('T', ' ')}  {s.title or '(empty)'}")
+        return
+    try:
+        session = memory.load(session_id)
+    except SessionNotFound:
+        sys.exit(f"❌ No saved conversation {session_id}")
+    history = memory.history(session)
+    print(f"── {session.title or '(empty)'} · {len(session.messages)} messages")
+    print_memory(memory, session, history)
+    if session.summary:
+        print(f"\n[summary of the first {session.summarized} messages]\n{session.summary}")
+    print("\n[window: sent word for word]")
+    for m in history:
+        if m.type != "system":
+            print(f"  {'🧑' if m.type == 'human' else '🤖'} {m.content[:200]}")
 
 
 def cmd_stats() -> None:
@@ -252,6 +309,9 @@ def main() -> None:
     chat_parser = commands.add_parser("chat", help="interactive chat")
     add_filter_flags(chat_parser)
     add_retrieval_flags(chat_parser)
+    chat_parser.add_argument("--session", help="resume a saved conversation (see: sessions)")
+    sessions_parser = commands.add_parser("sessions", help="saved conversations (Section 8)")
+    sessions_parser.add_argument("id", nargs="?", help="show one: its summary and window")
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
@@ -272,7 +332,9 @@ def main() -> None:
         graph = create_graph(settings_from(args))
         cmd_ask(args.question, graph, filters=filters_from(args), trace=args.trace)
     elif args.command == "chat":
-        cmd_chat(filters_from(args), settings_from(args), args.trace)
+        cmd_chat(filters_from(args), settings_from(args), args.trace, args.session)
+    elif args.command == "sessions":
+        cmd_sessions(args.id)
     elif args.command == "stats":
         cmd_stats()
     elif args.command == "reset":

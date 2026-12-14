@@ -14,6 +14,7 @@ class ChatState(TypedDict, total=False):
 
     question: str  # filled by the caller: the user's latest message
     history: list[BaseMessage]  # filled by the caller: earlier turns of the conversation
+    # (Section 8: from the session: a summary of older turns + the latest ones, in budget)
     filters: Filters  # optional, from the caller: search only matching chunks
     route: Literal["documents", "chat"]  # filled by the "route" node
     search_question: str  # filled by "transform": the question, made standalone

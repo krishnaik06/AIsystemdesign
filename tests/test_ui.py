@@ -214,5 +214,96 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 4  # ingestion, question, UI ↔ API layers, the server's graph
+    assert len(charts) == 5  # ingestion, question, memory, UI ↔ API layers, the graph
     assert not at.chat_input  # the chat is hidden in this view
+
+
+# ---------------------------------------------------------------
+# Section 8: conversations kept by the API
+# ---------------------------------------------------------------
+def sidebar_button(app: AppTest, text: str):
+    return next(b for b in app.sidebar.button if text in b.label)
+
+
+def test_the_server_keeps_the_conversation(ui_for, ui_settings):
+    services = services_for(ui_settings, ["chat", "Hello!", "chat", "Still here."])
+    app = ui_for(services).run()
+    app.chat_input[0].set_value("Hi there!").run()
+    app.chat_input[0].set_value("Are you still there?").run()
+
+    assert not app.exception
+    sid = app.session_state.session_id
+    assert app.query_params["session"] == sid  # in the URL: a refresh reopens it
+    stored = services.chat.memory.load(sid)
+    assert [m.content for m in stored.messages] == [
+        "Hi there!", "Hello!", "Are you still there?", "Still here."]
+    assert sidebar_button(app, "Hi there!").proto.type == "primary"  # listed, and highlighted
+
+
+def test_new_and_reopened_conversations(ui_for, ui_settings):
+    services = services_for(ui_settings, ["chat", "Hello!"])
+    old = services.chat.memory.start("Leave questions")
+    services.chat.memory.remember(old.id, "How much PTO?", "24 days.")
+    app = ui_for(services).run()
+    app.chat_input[0].set_value("Hi there!").run()
+
+    sidebar_button(app, "Leave questions").click().run()  # reopen: messages from the server
+    assert app.session_state.session_id == old.id
+    page = page_text(app)
+    assert "How much PTO?" in page and "24 days." in page and "Hi there!" not in page
+
+    sidebar_button(app, "New conversation").click().run()
+    assert app.session_state.session_id is None and app.session_state.messages == []
+
+
+def test_delete_this_conversation(ui_for, ui_settings):
+    services = services_for(ui_settings, ["chat", "Hello!"])
+    app = ui_for(services).run()
+    app.chat_input[0].set_value("Hi there!").run()
+    sid = app.session_state.session_id
+
+    sidebar_button(app, "Delete this conversation").click().run()
+    assert services.chat.memory.store.get(sid) is None
+    assert app.session_state.session_id is None
+    assert not [b for b in app.sidebar.button if "Hi there!" in b.label]
+
+
+def test_a_refreshed_page_reopens_the_conversation_in_the_url(ui_for, ui_settings):
+    services = services_for(ui_settings, ["x"])
+    session = services.chat.memory.start()
+    services.chat.memory.remember(session.id, "How much PTO?", "24 days.")
+    app = ui_for(services)
+    app.query_params["session"] = session.id
+    app.run()
+    assert "24 days." in page_text(app)
+
+    gone = ui_for(services_for(ui_settings, ["x"]))  # another server: no such session
+    gone.query_params["session"] = "expired"
+    gone.run()
+    assert not gone.exception
+    assert "no longer exists" in gone.sidebar.warning[0].value
+
+
+def test_memory_view_shows_what_the_model_will_see(ui_for, ui_settings):
+    services = services_for(ui_settings, ["x"])
+    session = services.chat.memory.start()
+    for i in range(3):
+        services.chat.memory.remember(session.id, f"Question {i}", f"Answer {i}")
+    services.chat.memory.store.set_summary(session.id, "They asked about leave.", 4)
+    app = ui_for(services)
+    app.query_params["session"] = session.id
+    app.run()
+    app.radio[0].set_value("🧠 Memory").run()
+
+    assert not app.exception
+    assert [m.value for m in app.main.metric] == ["6", "4", "2"]  # stored, summarized, sent
+    page = page_text(app)
+    assert "They asked about leave." in page
+    assert "Question 2" in page and "Question 0" not in page  # only the window is listed
+    assert not app.chat_input
+
+
+def test_memory_view_before_the_first_question(ui_for, ui_settings):
+    app = ui_for(services_for(ui_settings, ["x"])).run()
+    app.radio[0].set_value("🧠 Memory").run()
+    assert "Ask a question first" in app.info[0].value

@@ -60,8 +60,12 @@ class ChatOptions(BaseModel):
 
 class ChatRequest(BaseModel):
     """
-    The API is stateless: the client sends the conversation so far with every message.
-    (Section 8 stores conversations on the server instead.)
+    Two ways to have a conversation:
+
+    - session_id (Section 8): the server keeps the conversation. Create one with
+      POST /sessions, then send only the new message each time.
+    - history (Section 6): the client sends the conversation so far with every message,
+      and the server remembers nothing.
     """
 
     # The body /docs pre-fills under "Try it out". Without it, Swagger builds one from
@@ -72,6 +76,9 @@ class ChatRequest(BaseModel):
     )
 
     message: str = Field(min_length=1, max_length=4_000, examples=["How many days of PTO?"])
+    session_id: str | None = Field(
+        None, description="Continue this stored conversation (POST /sessions). "
+                          "Leave history empty: the server has it.")
     history: list[Message] = Field(default_factory=list, max_length=50)
     filters: Filters | None = None
     options: ChatOptions | None = None
@@ -105,6 +112,47 @@ class ChatResponse(BaseModel):
     citations: list[CitationOut] = []
     sources: list[SourceOut] = []
     queries: list[str] = Field([], description="What was searched for, after the transform")
+    session_id: str | None = Field(None, description="The conversation this turn was saved to")
+
+
+# ---------------------------------------------------------------
+# /sessions: conversations kept on the server (Section 8)
+# ---------------------------------------------------------------
+class NewSession(BaseModel):
+    title: str = Field("", max_length=200,
+                       description="Optional: untitled sessions take their first question")
+
+
+class SessionOut(BaseModel):
+    id: str
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class SessionList(BaseModel):
+    sessions: list[SessionOut] = Field(description="Most recently used first")
+
+
+class StoredMessageOut(Message):
+    created_at: str
+
+
+class MemoryOut(BaseModel):
+    """What the LLM will see of this conversation with the next question."""
+
+    summary: str = Field(description="The older messages, summarized ('' until needed)")
+    summarized: int = Field(description="How many of the first messages the summary covers")
+    window: list[Message] = Field(description="The latest messages sent word for word")
+    window_tokens: int = Field(description="Estimated tokens of summary + window")
+    max_tokens: int = Field(description="The budget: HISTORY_MAX_TOKENS")
+    summarize_after: int
+    keep_recent: int
+
+
+class SessionDetail(SessionOut):
+    messages: list[StoredMessageOut] = Field(description="The full conversation, in order")
+    memory: MemoryOut
 
 
 # ---------------------------------------------------------------

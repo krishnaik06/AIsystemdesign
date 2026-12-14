@@ -1,4 +1,4 @@
-# Services DocuMind can use. Start one with:   docker compose up -d qdrant
+# Services DocuMind can use. Start one with:   docker compose up -d qdrant   (or redis, postgres)
 # Stop with:                                    docker compose down
 services:
   qdrant:
@@ -8,3 +8,23 @@ services:
       - "6334:6334"   # gRPC
     volumes:
       - ./storage/qdrant_server:/qdrant/storage   # vectors survive container restarts
+
+  # Section 8: session stores. SESSION_STORE=redis or postgres in .env (+ the extra:
+  # uv sync --extra redis / --extra postgres). The default, sqlite, needs no server.
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"   # REDIS_URL=redis://localhost:6379/0
+    volumes:
+      - ./storage/redis:/data   # conversations survive container restarts
+
+  postgres:
+    image: postgres:17
+    ports:
+      - "5432:5432"   # POSTGRES_URL=postgresql://documind:documind@localhost:5432/documind
+    environment:
+      POSTGRES_USER: documind
+      POSTGRES_PASSWORD: documind   # a local demo password: never reuse it on a server
+      POSTGRES_DB: documind
+    volumes:
+      - ./storage/postgres:/var/lib/postgresql/data
