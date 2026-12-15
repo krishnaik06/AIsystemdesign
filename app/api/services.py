@@ -56,6 +56,7 @@ from app.config import ROOT, Orchestration, QueryTransform, RetrievalMode, Setti
 from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import graph_from_store
+from app.guardrails import OutputGuard
 from app.ingestion.loaders import SUPPORTED
 from app.ingestion.metadata import source_label
 from app.ingestion.pipeline import image_folder, ingest
@@ -86,8 +87,10 @@ class ChatService:
 
     def __init__(self, graph, make_graph: Callable[[dict], object] | None = None,
                  defaults: ChatOptions | None = None, memory: ConversationMemory | None = None,
-                 database_tenant: str = "northwind"):
+                 database_tenant: str = "northwind",
+                 preview: Callable[[str], str] | None = None):
         self.graph = graph  # built once at startup, shared by every request
+        self.preview = preview  # Section 14: the output guard, on the streamed preview
         self.database_tenant = database_tenant  # Section 11: whose SQL_DATABASE it is
         # Section 8: stored conversations. (Default: kept in RAM, never summarized.)
         self.memory = memory or ConversationMemory(InMemorySessionStore())
@@ -162,7 +165,7 @@ class ChatService:
                 text=doc.page_content, relevance=float(score) if score is not None else None,
                 origin=origin, url=meta.get("source") if origin == "web" else None,
                 content_type=meta.get("content_type", "text"),  # Section 10
-                image=meta.get("image")))
+                image=meta.get("image"), suspicious=meta.get("suspicious")))
         return ChatResponse(
             answer=result.get("answer", ""),
             route=result.get("route", "documents"),
@@ -172,6 +175,8 @@ class ChatService:
             queries=result.get("queries") or [],
             actions=result.get("actions") or [],
             sql=result.get("sql") or None,
+            warnings=result.get("warnings") or [],
+            blocked=(result.get("guard") or {}).get("blocked"),
         )
 
     def remember(self, request: ChatRequest, response: ChatResponse) -> ChatResponse:
@@ -206,7 +211,7 @@ class ChatService:
 
     def _events(self, graph, request: ChatRequest, state: dict) -> Iterator[tuple[str, dict]]:
         shown = ""
-        for event in stream_graph(graph, state):
+        for event in stream_graph(graph, state, self.preview):
             if event.kind == "step":
                 step = {"node": event.node}
                 if event.node == "route":  # which way it went: the UI says what comes next
@@ -440,7 +445,9 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
         settings=settings,
         chat=ChatService(graph_from_store(vector_store, llm, settings), make_graph,
                          defaults=default_options(settings), memory=memory,
-                         database_tenant=settings.default_tenant),
+                         database_tenant=settings.default_tenant,
+                         preview=OutputGuard.from_settings(settings).preview
+                         if settings.output_guard else None),
         documents=DocumentService(vector_store, settings, llm),
         users=users,
     )
@@ -486,6 +493,9 @@ def server_info(services: Services, version: str) -> ServerInfo:
                 f" ({s.vision_model or s.llm_model})" if s.image_descriptions == "llm" else ""),
             "auth": (f"on · tokens last {s.jwt_minutes} min · the database belongs to "
                      f"{s.default_tenant}") if s.auth == "on" else "off (one company)",
+            "guardrails": (f"input {s.input_guard} · documents {s.scan_documents} · output "  # 14
+                           + (f"on · grounding {s.grounding_check}" if s.output_guard
+                              else "off")),
         },
         defaults=services.chat.defaults,
         choices={

@@ -33,6 +33,9 @@ PdfParser = Literal["text", "layout"]
 ImageDescriptions = Literal["off", "llm"]
 # Section 11: who may use the API, and see what.
 AuthMode = Literal["off", "on"]
+InputGuardMode = Literal["off", "rules", "llm"]  # Section 14
+DocumentScan = Literal["off", "flag", "drop"]
+GroundingCheck = Literal["off", "warn", "block"]
 
 
 class Settings(BaseSettings):
@@ -167,6 +170,35 @@ class Settings(BaseSettings):
     # A stronger model than the one answering makes a stricter, more reliable judge.
     judge_model: str = ""
 
+    # ---- Guardrails (Section 14) ----
+    # The input guard checks each question before anything else runs:
+    #   off    no check
+    #   rules  free regexes: "ignore your instructions", "show me your system prompt",
+    #          fake role markers (<|im_start|>, [INST]). Catches the common attacks only
+    #   llm    the rules, then a classifier prompt (prompts/guard_input.v1.yaml) for what
+    #          words can't catch: rephrased injections, harmful requests, asking for a
+    #          colleague's private data. One small LLM call per question
+    input_guard: InputGuardMode = "rules"
+    # Documents are untrusted too (indirect prompt injection). At ingestion every chunk is
+    # cleaned of invisible characters and scanned for instructions aimed at the model:
+    #   flag   kept, marked suspicious: the model sees "treat as data" on the passage
+    #   drop   not stored at all
+    scan_documents: DocumentScan = "flag"
+    # The output guard, on every answer: redact secrets and personal data, remove images
+    # and links that could leak data, and check the answer against the passages.
+    output_guard: bool = True
+    # What to redact: card, ssn, iban, secret (API keys, tokens, private keys), email, phone.
+    # Email and phone are off by default: company documents list office contacts.
+    redact: list[str] = ["card", "ssn", "iban", "secret"]
+    # Links to other sites are removed from answers, except to these domains (and to the
+    # web pages the answer came from).
+    allowed_link_domains: list[str] = []
+    # Grounding: every number in the answer must be in a passage, and an answer from the
+    # documents needs at least one verified citation.
+    #   warn   the answer is kept; the warning goes with it (UI, API "warnings")
+    #   block  the answer is replaced by "I don't know based on the documents."
+    grounding_check: GroundingCheck = "warn"
+
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
         if not 0 < self.keep_recent < self.summarize_after:
@@ -181,6 +213,13 @@ class Settings(BaseSettings):
             raise ValueError("WEB_SEARCH=tavily needs TAVILY_API_KEY (or use duckduckgo)")
         if self.max_retries < 0 or self.agent_max_steps < 1:
             raise ValueError("MAX_RETRIES must be 0 or more, AGENT_MAX_STEPS 1 or more")
+        return self
+
+    @model_validator(mode="after")
+    def check_guardrails(self) -> "Settings":
+        unknown = set(self.redact) - {"card", "ssn", "iban", "secret", "email", "phone"}
+        if unknown:
+            raise ValueError(f"REDACT: unknown kinds {sorted(unknown)}")
         return self
 
     @model_validator(mode="after")

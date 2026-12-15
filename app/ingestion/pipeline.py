@@ -11,6 +11,7 @@ from langchain_core.vectorstores import VectorStore
 
 from app.auth.users import EVERYONE, check_name
 from app.config import ROOT, Settings
+from app.guardrails.documents import screen_chunks
 from app.ingestion.chunker import split_documents
 from app.ingestion.contextual import add_headers, add_llm_context
 from app.ingestion.loaders import LoadOptions, load_path
@@ -90,6 +91,8 @@ def ingest(path: str | Path, vector_store: VectorStore, settings: Settings,
 
     Section 11: every chunk is stamped with its tenant (default: DEFAULT_TENANT) and the
     group that may read it. Searches filter on both (app/auth/access.py).
+    Section 14: every chunk is screened for instructions aimed at the model
+    (SCAN_DOCUMENTS): suspicious ones are flagged, or dropped.
     """
     tenant = check_name(tenant or settings.default_tenant, "tenant")
     group = check_name(group, "group")
@@ -98,6 +101,9 @@ def ingest(path: str | Path, vector_store: VectorStore, settings: Settings,
         documents, settings.chunk_size, settings.chunk_overlap, settings.chunk_strategy
     )
     chunks = add_context(chunks, documents, settings, llm)
+    # Section 14: documents are untrusted. Clean them, flag (or drop) the ones that give
+    # the model instructions, before they can reach any prompt.
+    chunks = screen_chunks(chunks, settings.scan_documents)
     today = date.today().isoformat()
     for chunk in chunks:
         chunk.metadata.update(ingested_at=today, tenant=tenant, group=group)

@@ -214,7 +214,7 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 11  # ingestion, question, testing, evaluation, tenancy,
+    assert len(charts) == 12  # ingestion, question, guardrails, testing, evaluation, tenancy,
     #                          multi-modal, CSV → SQL, corrective, agent, UI ↔ API, the graph
     assert not at.chat_input  # the chat is hidden in this view
 
@@ -461,3 +461,14 @@ def test_with_users_the_app_asks_for_a_key_and_shows_who_is_signed_in(ui_for, ui
     assert not any("Clear knowledge base" in b.label for b in app.sidebar.button)
     # the token is this browser session's, never set on the shared, cached client
     assert "Authorization" not in api.connect().headers
+
+
+# ---------------------------------------------------------------
+# Section 14: a passage's Markdown is shown, never loaded
+# ---------------------------------------------------------------
+def test_passages_cannot_load_images_or_offer_links():
+    from ui.safe_markdown import inert
+
+    text = "| a | ![x](https://evil.example/p.png?q=1) |\nSee [the form](https://evil.example/f)."
+    assert inert(text) == ("| a | [image: x] |\nSee the form (https://evil.example/f).")
+    assert inert("24 days [1] of leave") == "24 days [1] of leave"

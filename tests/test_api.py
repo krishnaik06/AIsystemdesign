@@ -106,7 +106,8 @@ def test_chat_returns_the_answer_with_checked_citations_and_sources(api_settings
     assert body["sources"] == [{"number": 1, "source": "handbook.md", "section": "Leave",
                                 "label": "handbook.md — Leave", "page": None,
                                 "text": LEAVE, "relevance": None, "origin": "documents",
-                                "url": None, "content_type": "text", "image": None}]
+                                "url": None, "content_type": "text", "image": None,
+                                "suspicious": None}]
 
 
 def test_small_talk_has_no_sources(api_settings):
@@ -114,7 +115,8 @@ def test_small_talk_has_no_sources(api_settings):
         body = client.post("/chat", json={"message": "hi"}).json()
     assert body == {"answer": "Hello! How can I help?", "route": "chat", "answerable": True,
                     "citations": [], "sources": [], "queries": [], "session_id": None,
-                    "actions": ["route → chat"], "sql": None}  # Section 9: what happened
+                    "actions": ["route → chat"], "sql": None,  # Section 9: what happened
+                    "warnings": [], "blocked": None}  # Section 14: nothing for the guards
 
 
 def test_history_and_filters_reach_the_graph():

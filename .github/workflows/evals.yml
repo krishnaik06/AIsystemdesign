@@ -17,6 +17,8 @@ jobs:
       - run: uv sync
       - name: Golden set, BM25 retrieval, gated (no API key needed)
         run: uv run python -m evals.run --free --gate
+      - name: Attack set, rules only (Section 14): no false alarms, detection >= 70%
+        run: uv run python -m evals.attacks --gate
 
   full:
     name: Full eval (LLM + judge)

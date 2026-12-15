@@ -20,7 +20,7 @@ class ChatState(TypedDict, total=False):
     # (Section 11: the API adds the user's scope, {"tenant": ..., "group": [...]})
     routes: list[str]  # Section 11, optional: the routes this user may take (None = all)
     # filled by "route" (Section 9: four routes), or "agent" when the agent decided
-    route: Literal["documents", "database", "web", "chat", "agent"]
+    route: Literal["documents", "database", "web", "chat", "agent", "blocked"]
     search_question: str  # filled by "transform": the question, made standalone
     queries: list[str]  # filled by "transform" (or "retry"): what to search for
     documents: list[Document]  # the passages: from the documents, the web or the database
@@ -36,3 +36,7 @@ class ChatState(TypedDict, total=False):
     # LangGraph appends them to the list, instead of replacing it.
     actions: Annotated[list[str], operator.add]  # what happened, step by step (UI, CLI)
     scratchpad: Annotated[list[BaseMessage], operator.add]  # the agent's calls + results
+
+    # ---- Section 14: guardrails ----
+    guard: dict  # "guard_input": {"blocked": None or "injection"..., "reason", "by"}
+    warnings: list[str]  # "guard_output": what it took out, and grounding problems

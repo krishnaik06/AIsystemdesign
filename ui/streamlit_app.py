@@ -33,6 +33,7 @@ import streamlit as st  # noqa: E402
 from ui import client as api  # noqa: E402
 from ui.architecture import render as render_architecture  # noqa: E402
 from ui.memory_view import render as render_memory  # noqa: E402
+from ui.safe_markdown import inert  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 LOGO = ROOT / "ui" / "assets" / "logo.png"
@@ -66,11 +67,12 @@ NEXT_STEP = {"transform": "🔎 Searching the documents…", "retrieve": "⚖️
              "rerank": "🧪 Checking the passages…", "grade": "✍️ Writing the answer…",
              "retry": "🔎 Searching again…", "web_search": "✍️ Writing the answer…",
              "database": "✍️ Writing the answer…", "agent": "🧰 Using the tools…",
-             "tools": "🤔 Reading the results…"}
+             "tools": "🤔 Reading the results…", "generate": "🛡️ Checking the answer…"}
 RETRIEVAL_FIELDS = ("retrieval_mode", "reranker", "query_transform")
 # Section 9: where an answer came from
 ROUTE_LABEL = {"documents": "📄 the documents", "database": "🗄️ the company database",
-               "web": "🌐 the web", "chat": "💬 answered directly", "agent": "🤖 the agent"}
+               "web": "🌐 the web", "chat": "💬 answered directly", "agent": "🤖 the agent",
+               "blocked": "🛡️ nothing: the input guard stopped it"}  # Section 14
 ORIGIN_ICON = {"documents": "📄", "database": "🗄️", "web": "🌐"}
 CONTENT_ICON = {"table": "📊", "image": "🖼️"}  # Section 10: what kind of passage it is
 CONTENT_TYPES = {"text": "Text", "table": "Tables", "image": "Images"}
@@ -142,14 +144,17 @@ def source_line(source: dict) -> str:
 def show_source(source: dict) -> None:
     """One retrieved passage. Section 10: tables as tables, images as the picture itself."""
     st.caption(source_line(source))
+    if source.get("suspicious"):  # Section 14: the ingestion scan flagged it
+        st.caption(f"⚠️ Flagged ({source['suspicious']}): "
+                   "the model was told to treat it as data.")
     if source.get("content_type") == "image" and source.get("image"):
         # The picture may be gone (storage cleared): the description below still shows.
         with contextlib.suppress(api.ApiError):
             st.image(get_client().image(source["image"]), width=420)
     if source.get("content_type") == "table":
-        st.markdown(source["text"][:2000])  # the Markdown table, rendered
+        st.markdown(inert(source["text"][:2000]))  # the Markdown table, rendered
     else:  # "# Benefits FAQ" would render as a huge heading: show it as a plain line
-        st.caption(re.sub(r"^#+\s*", "", source["text"][:500], flags=re.MULTILINE))
+        st.caption(re.sub(r"^#+\s*", "", inert(source["text"][:500]), flags=re.MULTILINE))
 
 
 def show_user(content: str) -> None:
@@ -186,6 +191,8 @@ def assistant_body(message: dict) -> None:
                     '</div>', unsafe_allow_html=True)
     if message.get("queries"):  # the query transform changed what was searched for
         st.caption("🔎 Searched for: " + " · ".join(f"“{q[:120]}”" for q in message["queries"]))
+    for warning in message.get("warnings") or []:  # Section 14: the output guard
+        st.caption(f"🛡️ {warning}")
     if source := where_from(message):  # Section 9
         st.caption(f"Answered from: {source}")
     if message.get("actions"):  # Section 9: route, searches, grades, retries, tool calls
@@ -295,7 +302,7 @@ def process(client: api.DocuMindClient, files: list[tuple[str, bytes]],
 # ---------------------------------------------------------------
 # Connect: everything below comes from the API
 # ---------------------------------------------------------------
-SUBTITLE = "Section 13 — Testing AI systems"
+SUBTITLE = "Section 14 — Guardrails and security"
 client = get_client()
 try:
     auth_on = client.health().get("auth") == "on"  # GET /health: open, no key needed
@@ -549,6 +556,7 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
                 "route": result["route"],  # Section 9: where it came from
                 "actions": result["actions"],  # ...and what happened on the way
                 "sql": result["sql"],
+                "warnings": result.get("warnings") or [],  # Section 14
             }
         except api.ApiError as error:
             reply = {"role": "assistant", "content": f"⚠️ {error.message}", "error": True}

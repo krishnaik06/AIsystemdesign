@@ -119,13 +119,16 @@ class SourceOut(BaseModel):
         "text", description="Section 10: a passage of text, a table, or an image's description")
     image: str | None = Field(None, description="Images: the file name. Fetch the picture "
                                                 "from GET /images/{image}")
+    suspicious: str | None = Field(None, description="Section 14: why the ingestion scan "
+                                   "flagged this passage (instructions aimed at an AI)")
 
 
 class ChatResponse(BaseModel):
     answer: str
-    route: Literal["chat", "documents", "database", "web", "agent"] = Field(
+    route: Literal["chat", "documents", "database", "web", "agent", "blocked"] = Field(
         description="chat: answered directly · documents / database / web: where the "
-                    "router looked · agent: the agent chose its tools (Section 9)")
+                    "router looked · agent: the agent chose its tools (Section 9) · "
+                    "blocked: the input guard refused the message (Section 14)")
     answerable: bool = Field(description="False: the documents don't contain the answer")
     citations: list[CitationOut] = []
     sources: list[SourceOut] = []
@@ -135,6 +138,11 @@ class ChatResponse(BaseModel):
                                           "relevant", "retry → new query \"...\""]])
     sql: str | None = Field(None, description="The SQL query run on the company database")
     session_id: str | None = Field(None, description="The conversation this turn was saved to")
+    # Section 14: guardrails
+    warnings: list[str] = Field([], description="What the output guard took out, and "
+                                "grounding problems (numbers not in the passages...)")
+    blocked: Literal["injection", "harmful", "private_data"] | None = Field(
+        None, description="Why the input guard refused the message (route = blocked)")
 
 
 # ---------------------------------------------------------------

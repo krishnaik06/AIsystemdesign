@@ -405,7 +405,8 @@ def test_orchestration_agent_builds_the_agent_graph(settings):
     store = InMemoryVectorStore(DeterministicFakeEmbedding(size=8))
     chosen = settings.model_copy(update={"orchestration": "agent", "reranker": "none"})
     nodes = set(graph_from_store(store, ScriptedLLM(replies=[]), chosen).get_graph().nodes)
-    assert nodes == {"__start__", "agent", "tools", "generate", "__end__"}
+    assert nodes == {"__start__", "agent", "tools", "generate", "__end__",
+                     "guard_input", "guard_output"}  # Section 14: the guards, on by default
 
 
 # ---------------------------------------------------------------

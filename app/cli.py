@@ -68,6 +68,7 @@ from app.config import ROOT, get_settings
 from app.generation.prompts import PROMPT_DIR, load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import create_graph
+from app.guardrails import OutputGuard
 from app.ingestion.metadata import source_label
 from app.ingestion.pipeline import chunk_path, ingest
 from app.memory import ConversationMemory, Session, SessionNotFound
@@ -152,6 +153,11 @@ def print_step(node: str, update: dict) -> None:
         for action in update.get("actions", []):  # Section 9: one line per action
             action = action.removeprefix(f"{node} → ")  # "grade → 1 of 4" → "1 of 4"
             print(f"  {node:10} → {action}")
+    elif node in ("guard_input", "guard_output"):  # Section 14
+        actions = update.get("actions") or (
+            [f"guard → allowed ({update['guard']['by']})"] if update.get("guard") else [])
+        for action in actions:
+            print(f"  {'guard':10} → {action.removeprefix('guard → ')}")
     elif node == "generate":
         citations = update.get("citations", [])
         verified = sum(c["verified"] is True for c in citations)
@@ -160,7 +166,7 @@ def print_step(node: str, update: dict) -> None:
 
 
 def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
-            routes=None) -> str:
+            routes=None, preview=None) -> str:
     """Send one message through the graph, print the reply, and return it."""
     graph = graph or create_graph(get_settings())
     state = {"question": question, "history": history or []}
@@ -171,7 +177,7 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
     if trace:
         print("\n🔍 Trace")
     shown = ""  # the part of the reply already printed
-    for event in stream_graph(graph, state):  # steps and tokens, as they happen
+    for event in stream_graph(graph, state, preview):  # steps and tokens, as they happen
         if event.kind == "step" and trace and event.node != "generate":
             print_step(event.node, event.data)
         elif event.kind == "text" and event.data.startswith(shown):
@@ -181,7 +187,11 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
             result = event.data
     if not shown:  # nothing streamed (e.g. "I don't know" without an LLM call)
         print(f"\n🤖 {result['answer']}", end="")
+    elif result["answer"] != shown:  # Section 14: the output guard changed the answer
+        print(f"\n\n🛡️  The final answer:\n{result['answer']}", end="")
     print()
+    for warning in result.get("warnings") or []:  # Section 14
+        print(f"⚠️  {warning}")
     if trace and result.get("documents"):
         print_step("generate", result)
     if result.get("sql"):  # Section 9: the query the database route ran
@@ -206,6 +216,7 @@ def cmd_chat(filters=None, settings=None, trace=False, session_id=None,
              user: User | None = None) -> None:
     settings = settings or get_settings()
     graph = create_graph(settings)  # build once, reuse for every message
+    preview = OutputGuard.from_settings(settings).preview if settings.output_guard else None
     # Section 8: the conversation is kept in SESSION_STORE, not in a Python list, so it
     # survives quitting and can be resumed (and read by the API: the same store).
     memory = ConversationMemory.from_settings(settings, get_llm(settings))
@@ -229,7 +240,7 @@ def cmd_chat(filters=None, settings=None, trace=False, session_id=None,
             if trace:
                 print("\n🧠 Memory")
                 print_memory(memory, session, history)
-            answer = cmd_ask(question, graph, history, filters, trace, routes)
+            answer = cmd_ask(question, graph, history, filters, trace, routes, preview)
             memory.remember(session.id, question, answer)
             if memory.compact(session.id) and trace:  # long? fold the oldest into a summary
                 print("\n🧠 Summarized the older messages (the next prompt gets the summary)")
@@ -503,7 +514,9 @@ def main() -> None:
         user = acting_user(args, settings)  # Section 11: --as
         graph = create_graph(settings)
         cmd_ask(args.question, graph, filters=scoped(filters_from(args), user),
-                trace=args.trace, routes=allowed_routes(user, settings.default_tenant))
+                trace=args.trace, routes=allowed_routes(user, settings.default_tenant),
+                preview=OutputGuard.from_settings(settings).preview
+                if settings.output_guard else None)
     elif args.command == "chat":
         settings = settings_from(args)
         user = acting_user(args, settings)

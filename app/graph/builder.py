@@ -1,9 +1,10 @@
 from langchain_core.language_models import BaseChatModel
 from langchain_core.retrievers import BaseRetriever
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import StateGraph
 
 from app.config import Settings
 from app.graph.agent import build_agent_graph
+from app.graph.guards import add_guards
 from app.graph.nodes import (
     make_chat_node,
     make_database_node,
@@ -18,6 +19,7 @@ from app.graph.nodes import (
     make_web_node,
 )
 from app.graph.state import ChatState
+from app.guardrails import InputGuard, OutputGuard
 from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
 from app.providers.vectorstore import get_vector_store
@@ -45,6 +47,8 @@ def build_graph(
     web: WebSearch | None = None,
     web_results: int = 4,
     database: SqlDatabase | None = None,
+    input_guard: InputGuard | None = None,
+    output_guard: OutputGuard | None = None,
 ):
     """Wire the nodes into a graph. Section 9's workflow, with everything switched on:
 
@@ -80,11 +84,12 @@ def build_graph(
         routes["database"] = "database"
     graph.add_node("route", make_route_node(llm, set(routes)))
 
-    graph.add_edge(START, "route")
+    # Section 14: START → guard_input → route, and the answer → guard_output → END.
+    end = add_guards(graph, "route", input_guard, output_guard)
     # A conditional edge: the function returns the name of the next node.
     graph.add_conditional_edges("route", lambda state: routes[state["route"]],
                                 list(routes.values()))
-    graph.add_edge("chat", END)
+    graph.add_edge("chat", end)
     graph.add_edge("transform", "retrieve")
     graph.add_edge("retrieve", "rerank")
     if grade:  # corrective RAG: check the passages before answering
@@ -97,7 +102,7 @@ def build_graph(
         graph.add_edge("retry", "retrieve")  # a loop: LangGraph allows cycles
     else:
         graph.add_edge("rerank", "generate")
-    graph.add_edge("generate", END)
+    graph.add_edge("generate", end)
 
     return graph.compile()
 
@@ -111,6 +116,7 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
     database = SqlDatabase.from_settings(settings)  # None when SQL_DATABASE is empty
     # Only the LLM reranker's 0-10 scores have a meaning we can set a bar on.
     min_relevance = settings.min_relevance if settings.reranker == "llm" else None
+    guards = make_guards(settings, llm)  # Section 14
 
     if settings.orchestration == "agent":
         def tools(filters):
@@ -119,7 +125,7 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
                               database=database, filters=filters)
 
         return build_agent_graph(llm, tools, max_steps=settings.agent_max_steps,
-                                 prompt_version=settings.rag_prompt_version)
+                                 prompt_version=settings.rag_prompt_version, **guards)
 
     return build_graph(
         llm,
@@ -135,7 +141,17 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
         web=web,
         web_results=settings.web_results,
         database=database,
+        **guards,
     )
+
+
+def make_guards(settings: Settings, llm: BaseChatModel) -> dict:
+    """Section 14: INPUT_GUARD and OUTPUT_GUARD → the guards build_graph() takes."""
+    return {
+        "input_guard": None if settings.input_guard == "off"
+        else InputGuard(settings.input_guard, llm),
+        "output_guard": OutputGuard.from_settings(settings) if settings.output_guard else None,
+    }
 
 
 def create_graph(settings: Settings):

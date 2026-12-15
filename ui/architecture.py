@@ -16,9 +16,9 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 13 · Testing AI systems"
-BRANCH = "13-testing"
-PREVIOUS = "12-evaluation"  # the branch before this one (None: this is the first)
+SECTION = "Section 14 · Guardrails and security"
+BRANCH = "14-guardrails"
+PREVIOUS = "13-testing"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
@@ -26,17 +26,20 @@ INGESTION = [
     ("Loaders", "PDFs: text + tables\n+ images → descriptions", False),
     ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", False),
     ("Context", "optional: title › section\nor an LLM sentence", False),
+    ("Screen", "invisible characters out\ninstructions → flag / drop", True),
     ("Stamp", "+ tenant and group\non every chunk", False),
     ("Vector store", "Chroma or Qdrant\nids include the tenant", False),
 ]
 QUERY = [
     ("Question", "UI → POST /chat/stream\n+ a token or API key", False),
     ("Who?", "the user: tenant,\nrole, groups", False),
+    ("Input guard", "rules (+ an LLM classifier)\nblocked → a fixed reply", True),
     ("Memory", "only the user's\nown conversations", False),
     ("Route", "router v3 · the database\nonly for its tenant", False),
     ("Search", "+ tenant and group filter,\ninside the database", False),
     ("Grade", "relevant? no → retry,\nthen fall back to the web", False),
-    ("Answer", "streamed · quotes checked\nfrom what they may read", False),
+    ("Answer", "rag_answer v4: every passage\nis data, never instructions", True),
+    ("Output guard", "redact · no images, unknown\nlinks, HTML · grounding", True),
 ]
 # Section 12: measure before you optimize. The app doesn't change: it gets measured.
 EVALUATION = [
@@ -50,12 +53,21 @@ EVALUATION = [
 # Section 13: the tests, in layers: fast, free and fake on the left; real, slow and paid
 # on the right. Each layer catches what the one before it can't.
 TESTING = [
-    ("Unit", "pytest: offline, no key\nfakes from tests/fakes.py", True),
-    ("Properties", "Hypothesis: one rule,\nhundreds of made-up inputs", True),
-    ("Snapshots", "exactly what the model\nis sent: tests/snapshots/", True),
-    ("Contracts", "the same checks on\nthe fake and on OpenAI", True),
-    ("Integration", "pytest --integration\nreal Qdrant, Redis, Postgres", True),
-    ("Live", "pytest --live: real answers\nproperties · k of n · judge", True),
+    ("Unit", "pytest: offline, no key\nfakes from tests/fakes.py", False),
+    ("Properties", "Hypothesis: one rule,\nhundreds of made-up inputs", False),
+    ("Snapshots", "exactly what the model\nis sent: tests/snapshots/", False),
+    ("Contracts", "the same checks on\nthe fake and on OpenAI", False),
+    ("Integration", "pytest --integration\nreal Qdrant, Redis, Postgres", False),
+    ("Live", "pytest --live: real answers\nproperties · k of n · judge", False),
+]
+# Section 14: defence in depth. Each layer assumes the one before it was fooled.
+GUARDRAILS = [
+    ("Ingestion", "documents screened:\nhidden text, instructions", True),
+    ("Input guard", "rules → LLM classifier\nINPUT_GUARD=rules|llm", True),
+    ("Prompt", "passages fenced + flagged:\n\"data, never instructions\"", True),
+    ("Access", "tenancy + SQL walls:\nwhat it CAN reach (11, 9)", False),
+    ("Output guard", "redact · strip images,\nlinks, HTML · grounding", True),
+    ("Attack set", "evals/attacks.py: detection\n+ false alarms · CI gate", True),
 ]
 # Section 11: what decides what one user can find.
 TENANCY = [
@@ -102,7 +114,7 @@ AGENT = [
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES: set[str] = set()  # Section 13 changes no node: it tests them
+GOLD_NODES = {"guard_input", "guard_output"}  # Section 14: around every graph
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
@@ -128,7 +140,7 @@ MODULES = [
     ("Reranker", "app/retrieval/reranker.py", "RERANKERS: llm · cross-encoder · none"),
     ("Parents", "app/retrieval/parents.py", "Swap each hit for its whole section"),
     ("Filters", "app/retrieval/filters.py", "One filter dict, translated for each database"),
-    ("Prompt files", "prompts/*.yaml", "Every prompt, one file per version (rag_answer v1-v3)"),
+    ("Prompt files", "prompts/*.yaml", "Every prompt, one file per version (rag_answer v1-v4)"),
     ("Prompt loader", "app/generation/prompts.py", "Reads the YAML files into prompt templates"),
     ("Generator", "app/generation/generator.py", "Every LLM call · + describe_image (vision)"),
     ("Citations", "app/generation/citations.py", "Is each quote really in the passage it cites?"),
@@ -165,6 +177,15 @@ MODULES = [
     ("Live tests", "tests/live/", "Real answers: facts, refusals, meaning, faithfulness"),
     ("Test CI", ".github/workflows/ci.yml", "Unit + coverage floor · integration (services)"),
     ("Nightly", ".github/workflows/live.yml", "Live tests every night, with the key"),
+    ("Injection", "app/guardrails/injection.py", "Hidden characters out · injection patterns"),
+    ("Input guard", "app/guardrails/input_guard.py", "Rules, then the LLM classifier · replies"),
+    ("Doc screening", "app/guardrails/documents.py", "Every chunk at ingestion: flag or drop"),
+    ("Output guard", "app/guardrails/output_guard.py", "Redact · strip unsafe Markdown · numbers"),
+    ("Guard nodes", "app/graph/guards.py", "guard_input + guard_output, in both graphs"),
+    ("Guard prompts", "prompts/guard_input.v1.yaml", "The classifier · + rag_answer v4"),
+    ("Attack set", "evals/attacks.py", "Detection + false alarms on attacks.v1.jsonl"),
+    ("Attack docs", "data/attacks/", "A poisoned vendor FAQ, a leaked ticket (fake)"),
+    ("Safe Markdown", "ui/safe_markdown.py", "Passages shown inert: no images, no links"),
     ("Tenant data", "data/tenants/", "Northwind HR-only bands · a second company"),
     ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
     ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
@@ -186,18 +207,18 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Up to Section 12 the tests grew one section at a time.** Section 13 designs them as a whole:
-what each kind of test is for, what it may touch, and how to test answers that change.
+**Up to Section 13 DocuMind trusted its inputs.** Section 14 assumes that any of them can
+attack it: the question, a retrieved document, and so the model's own answer.
 
-- **One home for fakes:** `tests/fakes.py`. A scripted LLM that fails when it runs out of
-  replies (LangChain's starts over, silently), and keyword embeddings that rank sensibly.
-- **Three layers:** unit (always, offline: the network is blocked), `--integration`
-  (real Qdrant, Redis, Postgres in Docker) and `--live` (real OpenAI, nightly in CI).
-- **Varying answers:** check properties (the fact, true quotes, "I don't know"), meaning
-  (embeddings) and k-of-n runs, never exact strings.
-- **Also:** property-based tests (Hypothesis), snapshots of what the model is sent,
-  contract tests (fake vs real), and a coverage floor in CI.
-- **The app is unchanged,** except `docker-compose.yml`: Qdrant pinned to the client's version.
+- **Input guard** (`guard_input`, before the router): injection rules, free; with
+  `INPUT_GUARD=llm` a classifier for what the rules miss. A blocked question costs nothing.
+- **Documents are screened** at ingestion: invisible characters removed, instructions for
+  the model flagged (`SCAN_DOCUMENTS=flag`) or dropped. `rag_answer` v4 treats every
+  passage as data, and the flagged ones carry a warning.
+- **Output guard** (`guard_output`, after the answer): secrets and card numbers redacted,
+  images, unknown links and HTML taken out, numbers checked against the passages.
+- **Measured:** `evals/attacks.py` counts attacks caught AND real questions blocked.
+- **In the graph,** not the API: the UI, the CLI and the evals all get the guards.
 """
 
 
@@ -261,6 +282,12 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Guardrails: defence in depth (Section 14)")
+    st.graphviz_chart(pipeline_dot(GUARDRAILS, "EVERY DOCUMENT AND MESSAGE · OWASP LLM TOP 10"),
+                      width="stretch")
+    st.caption("No single layer stops prompt injection: each one assumes the one before it "
+               "was fooled. Access control decides what a fooled model can reach at all.")
 
     st.markdown("#### Testing: the layers (Section 13)")
     st.graphviz_chart(pipeline_dot(TESTING, "EVERY CHANGE · pytest"), width="stretch")
@@ -369,4 +396,5 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
         ("Corrective RAG", server["corrective"] if options["grade_documents"] else "off"),
         ("Web search", server["web_search"]),
         ("Company database", server["sql_database"]),
+        ("Guardrails", server.get("guardrails", "off")),
     ]

@@ -21,10 +21,11 @@ found, so the answer is the same cited, checked RagAnswer as in the workflow.
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import END, StateGraph
 
 from app.generation.generator import NO_ANSWER, recent
 from app.generation.prompts import AGENT_SYSTEM
+from app.graph.guards import add_guards
 from app.graph.nodes import count, make_generate_node
 from app.graph.state import ChatState
 from app.tools.agent import ToolFactory
@@ -126,15 +127,15 @@ def make_tools_node(tools: ToolFactory):
 
 
 def build_agent_graph(llm: BaseChatModel, tools: ToolFactory, *, max_steps: int = 6,
-                      prompt_version: str = "latest"):
+                      prompt_version: str = "latest", input_guard=None, output_guard=None):
     graph = StateGraph(ChatState)
     graph.add_node("agent", make_agent_node(llm, tools, max_steps))
     graph.add_node("tools", make_tools_node(tools))
     graph.add_node("generate", make_generate_node(llm, prompt_version))
 
-    graph.add_edge(START, "agent")
+    end = add_guards(graph, "agent", input_guard, output_guard)  # Section 14
     graph.add_conditional_edges("agent", make_pick_after_agent(max_steps),
-                                ["tools", "generate", END])
+                                {"tools": "tools", "generate": "generate", END: end})
     graph.add_edge("tools", "agent")
-    graph.add_edge("generate", END)
+    graph.add_edge("generate", end)
     return graph.compile()

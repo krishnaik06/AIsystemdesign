@@ -21,6 +21,7 @@ import httpx
 from langchain_core.documents import Document
 
 from app.config import Settings
+from app.guardrails.documents import screen_chunks
 
 
 class WebSearchError(RuntimeError):
@@ -34,10 +35,15 @@ class WebSearch(Protocol):
 
 
 def web_document(title: str, url: str, text: str) -> Document:
-    """One result → one passage. The URL is the source, so citations point at the page."""
-    return Document(page_content=f"{title}\n{text}".strip(),
+    """One result → one passage. The URL is the source, so citations point at the page.
+
+    Section 14: a web page is written by anyone, so it is screened like an uploaded
+    document (hidden characters out, instructions flagged). It is never ingested, so this
+    is the only place to do it. Flagged, not dropped: the passage stays, with a warning."""
+    page = Document(page_content=f"{title}\n{text}".strip(),
                     metadata={"source": url, "section": title, "origin": "web",
                               "file_type": "web"})
+    return screen_chunks([page], "flag")[0]
 
 
 class DuckDuckGoSearch:

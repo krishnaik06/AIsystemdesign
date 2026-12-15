@@ -18,7 +18,7 @@ The CLI and the API (POST /chat/stream, which the Streamlit app reads) both use
 stream_graph(): one implementation, every screen.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, Literal, NamedTuple
 
 from langchain_core.utils.json import parse_partial_json
@@ -47,8 +47,14 @@ def partial_answer(raw: str) -> str:
     return answer if isinstance(answer, str) else ""  # "" until "answer" starts arriving
 
 
-def stream_graph(graph, state: dict) -> Iterator[Event]:
-    """Run the graph once, yielding steps and the growing reply, then the final state."""
+def stream_graph(graph, state: dict,
+                 preview: Callable[[str], str] | None = None) -> Iterator[Event]:
+    """Run the graph once, yielding steps and the growing reply, then the final state.
+
+    Section 14: tokens reach the screen BEFORE the output guard sees the whole answer, and
+    a streamed token can't be taken back. `preview` (the output guard's clean()) runs on the
+    text so far, so a secret is redacted in the preview too. The final answer, from
+    guard_output, is the one that counts: clients show it in place of the preview."""
     result, raw, shown = dict(state), {}, ""
     for mode, payload in graph.stream(state, stream_mode=["updates", "messages", "values"]):
         if mode == "values":
@@ -62,6 +68,8 @@ def stream_graph(graph, state: dict) -> Iterator[Event]:
             if node in REPLY_NODES and chunk.text:
                 raw[node] = raw.get(node, "") + chunk.text
                 text = partial_answer(raw[node])
+                if preview is not None:
+                    text = preview(text)
                 if text and text != shown:  # skip JSON keys and punctuation: no new words
                     shown = text
                     yield Event("text", node, text)
