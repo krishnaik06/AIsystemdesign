@@ -16,8 +16,8 @@ The course is **one project that grows branch by branch**. We build a **working 
 then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► ...
-         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► ...
+         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data
          (v0.1)                                                                                      (v0.2)                                                 (v0.3)
 ```
 
@@ -33,7 +33,8 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 7 | `07-chat-ui` | The Streamlit app becomes a client of the API: streamed answers and uploads over HTTP, menus from `GET /info`, per-request retrieval options, clear errors when the API is down | Keeping the UI thin: one backend, many clients |
 | 8 | `08-memory` | Conversations kept on the server (`/sessions`) in SQLite, Redis or Postgres, a context window with a token budget, long conversations summarized, follow-ups rewritten from the stored history, a conversations sidebar and a Memory view. Tag `v0.3` | Short- vs long-term memory, context engineering |
 | 9 | `09-agentic-rag` | The graph decides: it routes between the documents, a company database (text-to-SQL, read-only) and web search, grades what it found, retries with a new query or falls back to the web. Or an agent does it: a ReAct loop that calls the same tools. Every answer shows the steps it took | Workflows vs agents, tool calling, ReAct, corrective RAG |
-| 10 | `10-multimodal-rag` *(coming)* | Tables and images in PDFs, a text-to-SQL tool over more data, GraphRAG concepts | Multi-modal and multi-source RAG |
+| 10 | `10-multimodal-rag` | Tables in PDFs found by their layout and kept whole; images and charts described by a vision model (the UI shows the picture); CSV files loaded as SQL tables for text-to-SQL over more data; a filter by kind (text, tables, images); a GraphRAG demo | Multi-modal and multi-source RAG, which data goes where, GraphRAG concepts |
+| 11 | `11-multi-tenant` *(coming)* | Authentication, document-level access control, one tenant never sees another's chunks. Tag `v0.4` | Multi-user and multi-tenant design |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.4 … v1.0 |
 
 ### Getting the code
@@ -62,6 +63,7 @@ Check out each branch in order. After **every** checkout, run `uv sync`: each se
 | 7 · Chat UI | `git checkout 07-chat-ui` | `uv sync` · start the API: `uv run python -m app.cli serve` · then, in a second terminal, `uv run streamlit run ui/streamlit_app.py` | [sections/07-chat-ui/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/07-chat-ui/sections/07-chat-ui/README.md) |
 | 8 · Memory | `git checkout 08-memory` | `uv sync` · copy the new **Memory** block from `.env.example` into `.env` · then start the API and the UI as in 7 | [sections/08-memory/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/08-memory/sections/08-memory/README.md) |
 | 9 · Agentic RAG | `git checkout 09-agentic-rag` | `uv sync` · copy the new **Agentic RAG** block from `.env.example` into `.env` · `uv run python -m app.cli db` · then start the API and the UI as in 7 | [sections/09-agentic-rag/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/09-agentic-rag/sections/09-agentic-rag/README.md) |
+| 10 · Multi-modal | `git checkout 10-multimodal-rag` | `uv sync` · copy the new **Multi-modal RAG** block from `.env.example` into `.env` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` · then start the API and the UI as in 7 | [sections/10-multimodal-rag/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/10-multimodal-rag/sections/10-multimodal-rag/README.md) |
 
 **Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
 chunks stored by the previous section don't match the new ones. `reset` empties the vector store
@@ -87,6 +89,7 @@ git diff 05-generation 06-api -- app/
 git diff 06-api 07-chat-ui -- ui/ app/api/
 git diff 07-chat-ui 08-memory -- app/memory/ app/api/ ui/
 git diff 08-memory 09-agentic-rag -- app/graph/ app/tools/ prompts/
+git diff 09-agentic-rag 10-multimodal-rag -- app/ingestion/ app/tools/ prompts/
 ```
 
 ### Tips
@@ -94,7 +97,7 @@ git diff 08-memory 09-agentic-rag -- app/graph/ app/tools/ prompts/
 | Situation | Command |
 |---|---|
 | Which branch am I on? | `git branch --show-current` |
-| Get the latest version of a section | `git checkout 09-agentic-rag && git pull` |
+| Get the latest version of a section | `git checkout 10-multimodal-rag && git pull` |
 | `git checkout` says *"pathspec '09-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
 | Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
@@ -118,7 +121,8 @@ git diff 08-memory 09-agentic-rag -- app/graph/ app/tools/ prompts/
 │   ├── 06-api/
 │   ├── 07-chat-ui/
 │   ├── 08-memory/
-│   └── 09-agentic-rag/
+│   ├── 09-agentic-rag/
+│   └── 10-multimodal-rag/
 ├── app/                 ← the DocuMind application (grows every section)
 │   ├── api/             ← the HTTP API: FastAPI routes, schemas, services (from 06)
 │   ├── memory/          ← conversations: session stores, context window, summaries (from 08)
@@ -128,7 +132,7 @@ git diff 08-memory 09-agentic-rag -- app/graph/ app/tools/ prompts/
 ├── tests/               ← automated tests (run offline with fake models, no API key)
 ├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
-├── data/database/       ← the company database's tables, as SQL (from 09)
+├── data/database/       ← the company database's tables, as SQL (from 09) and CSV files (from 10)
 ├── data/eval/           ← question sets for experiments (from 02)
 ├── .github/workflows/   ← CI: lint + tests on every push
 ├── docker-compose.yml   ← optional servers: Qdrant (from 03), Redis and Postgres (from 08)
@@ -171,6 +175,7 @@ uv run python -m app.cli ingest                 # or: documents → chunks → v
 uv run python -m app.cli chat                   #     and ask questions in the terminal
                                                 # (from 08 each chat is saved: `sessions`, `chat --session ID`)
                                                 # (from 09 `--trace` shows routes, grades and retries; `--agent`)
+                                                # (from 10 `--content-type table` searches only tables)
 
 uv run python -m app.cli serve                  # from 06: the HTTP API → http://localhost:8000/docs
 ```
@@ -194,7 +199,7 @@ flowchart LR
 
 | Step | Module | Job |
 |---|---|---|
-| Load | `app/ingestion/loaders.py` | Read files into LangChain `Document`s (text + metadata) |
+| Load | `app/ingestion/loaders.py` | Read files into LangChain `Document`s (text + metadata). From 10: PDF tables as tables, images described by a vision model |
 | Chunk | `app/ingestion/chunker.py` | Split documents into chunks (fixed, recursive or by section) |
 | Embed | `app/providers/embeddings.py` | `OpenAIEmbeddings`: turn text into vectors |
 | Store | `app/providers/vectorstore.py` | `Chroma` or `Qdrant`: save vectors and search them |
