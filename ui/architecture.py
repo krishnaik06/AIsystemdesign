@@ -16,9 +16,9 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 8 · Conversational memory"
-BRANCH = "08-memory"
-PREVIOUS = "07-chat-ui"  # the branch before this one (None: this is the first)
+SECTION = "Section 9 · Agentic RAG"
+BRANCH = "09-agentic-rag"
+PREVIOUS = "08-memory"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
@@ -30,24 +30,34 @@ INGESTION = [
     ("Vector store", "Chroma or Qdrant\nUUID ids", False),
 ]
 QUERY = [
-    ("Question", "UI → POST /chat/stream\n+ session_id + options", True),
-    ("Memory", "summary + latest messages\nwithin the token budget", True),
-    ("Transform", "rewrite · multi-query\n· HyDE · decompose", False),
-    ("Retrieve", "vectors + BM25\n→ RRF · fetch_k", False),
-    ("Rerank", "LLM or cross-encoder\n→ top_k (+ parents)", False),
-    ("Generator", "versioned prompt file\n→ RagAnswer (JSON)", False),
-    ("Answer", "streamed · quotes checked\n→ saved to the session", True),
+    ("Question", "UI → POST /chat/stream\n+ session_id + options", False),
+    ("Memory", "summary + latest messages\nwithin the token budget", False),
+    ("Route", "documents · database\n· web · chat", True),
+    ("Search", "documents (Sections 2-4)\nor SQL, or the web", True),
+    ("Grade", "relevant? no → retry,\nthen fall back to the web", True),
+    ("Generator", "rag_answer v3: any source\n→ RagAnswer (JSON)", True),
+    ("Answer", "streamed · quotes checked\n+ where from + the steps", True),
 ]
-# Section 8: what happens to the conversation around each answer.
-MEMORY = [
-    ("Load", "the session's messages\n+ its summary", True),
-    ("Window", "summary first, then the\nlatest messages that fit", True),
-    ("Graph", "route · rewrite · retrieve\n· generate (unchanged)", False),
-    ("Save", "question + answer\nappended to the session", True),
-    ("Summarize", "after the response, only\nif the session is long", True),
-    ("Session store", "memory · sqlite · redis\n· postgres", True),
+# Section 9: corrective RAG, when the documents don't have it (GRADE_DOCUMENTS=true).
+CORRECTIVE = [
+    ("Search", "the documents\nretrieve → rerank", False),
+    ("Grade", "one LLM call: which\npassages help?", True),
+    ("Retry", "none relevant: a new\nquery (MAX_RETRIES)", True),
+    ("Search again", "retrieve → rerank\n→ grade", True),
+    ("Web fallback", "still none: search\nthe web (WEB_SEARCH)", True),
+    ("Generate", "from what is relevant,\nor \"I don't know\"", False),
 ]
-GOLD_NODES: set[str] = set()  # LangGraph nodes new or changed here (none: same graph)
+# Section 9: ORCHESTRATION=agent, the ReAct loop.
+AGENT = [
+    ("Question", "+ the conversation", False),
+    ("Reason", "the LLM reads all\nresults so far", True),
+    ("Act", "tool calls: documents\n· database · web", True),
+    ("Observe", "results → scratchpad\n→ Reason again", True),
+    ("Done", "\"DONE\", or after\nAGENT_MAX_STEPS", True),
+    ("Generate", "the cited answer from\neverything found", False),
+]
+# LangGraph nodes new or changed here
+GOLD_NODES: set[str] = {"route", "grade", "retry", "web_search", "database", "agent", "tools"}
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
@@ -55,8 +65,8 @@ API_LAYERS = [
     ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", False),
     ("Routes", "/chat/stream · /documents\n+ /sessions (Section 8)", True),
     ("Services", "ChatService · SessionService\n→ ConversationMemory", True),
-    ("Graph + providers", "Sections 1-5, unchanged\nOpenAI · vector store", False),
-    ("Session store", "SESSION_STORE\nsqlite · redis · postgres", True),
+    ("Graph", "ORCHESTRATION\nworkflow or agent", True),
+    ("Tools", "app/tools/: web search\n· SQLite (read-only)", True),
 ]
 
 MODULES = [
@@ -71,7 +81,7 @@ MODULES = [
     ("Reranker", "app/retrieval/reranker.py", "RERANKERS: llm · cross-encoder · none"),
     ("Parents", "app/retrieval/parents.py", "Swap each hit for its whole section"),
     ("Filters", "app/retrieval/filters.py", "One filter dict, translated for each database"),
-    ("Prompt files", "prompts/*.yaml", "Every prompt, one file per version (rag_answer v1, v2)"),
+    ("Prompt files", "prompts/*.yaml", "Every prompt, one file per version (rag_answer v1-v3)"),
     ("Prompt loader", "app/generation/prompts.py", "Reads the YAML files into prompt templates"),
     ("Generator", "app/generation/generator.py", "Router, chat reply, and the RagAnswer schema"),
     ("Citations", "app/generation/citations.py", "Is each quote really in the passage it cites?"),
@@ -80,7 +90,14 @@ MODULES = [
     ("Context window", "app/memory/context.py", "Summary + latest messages, within the budget"),
     ("Memory", "app/memory/conversation.py", "load · history · remember · compact (summarize)"),
     ("Summary prompt", "prompts/summary.v1.yaml", "Folds older messages into the running summary"),
-    ("Graph", "app/graph/", "generate: weak context → \"I don't know\" with no LLM call"),
+    ("Graph", "app/graph/builder.py", "The workflow: 4 routes · grade → retry → web"),
+    ("Nodes", "app/graph/nodes.py", "One function per step · + grade, retry, web, database"),
+    ("Agent", "app/graph/agent.py", "ReAct: agent ⇄ tools, then generate"),
+    ("Web search", "app/tools/web.py", "duckduckgo · tavily → Documents"),
+    ("Database", "app/tools/database.py", "Text-to-SQL, run read-only behind 4 walls"),
+    ("Agent tools", "app/tools/agent.py", "The 3 sources as LangChain tools (+ artifacts)"),
+    ("Seed data", "data/database/northwind.sql", "People, departments, offices, holidays"),
+    ("New prompts", "prompts/", "router v2 · grade · retry · sql · agent · rag_answer v3"),
     ("API app", "app/api/main.py", "create_app(): startup, middleware, routes"),
     ("API routes", "app/api/routes/", "chat (JSON + SSE), sessions, documents + jobs, health"),
     ("API schemas", "app/api/schemas.py", "Every request and response body, validated"),
@@ -88,7 +105,7 @@ MODULES = [
     ("API wiring", "app/api/deps.py", "Hands each route its service · X-API-Key check"),
     ("API errors", "app/api/errors.py", "Every failure → {error: {code, message, request_id}}"),
     ("API info", "app/api/routes/info.py", "GET /info: settings, menus, prompts, graph"),
-    ("CLI", "app/cli.py", "ask, chat (remembered), sessions, ingest, serve"),
+    ("CLI", "app/cli.py", "ask, chat (--agent, --trace), db, sessions, ingest, serve"),
     ("Memory view", "ui/memory_view.py", "🧠 Memory: what the model sees of this conversation"),
     ("UI", "ui/streamlit_app.py", "This app: input and output only, over HTTP"),
     ("UI client", "ui/client.py", "Every call the UI makes: one method per endpoint"),
@@ -97,22 +114,21 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Section 7 put this app on the API; Section 8 gives the API a memory.** The server now
-keeps each conversation, so the app sends only the new message and a `session_id`.
+**Up to Section 8 every company question took the same path: search the documents once,
+answer.** Section 9 lets the graph decide where to look, check what it found, and try
+again.
 
-- **Sessions:** `POST /sessions` starts one; `GET /sessions` lists them (the sidebar);
-  `GET /sessions/{id}` returns the transcript and what the model will see; `DELETE`
-  forgets it. The CLI's `chat` saves to the same store and can be resumed.
-- **Four stores, one interface:** `SESSION_STORE=memory | sqlite | redis | postgres`.
-  SQLite is the default (a file, no server); Redis expires old conversations itself.
-- **Context engineering:** a prompt never gets the whole conversation. It gets a summary
-  of the older messages, then the latest ones word for word, within
-  `HISTORY_MAX_TOKENS`. See it in the 🧠 Memory view.
-- **Summaries after the answer:** once more than `SUMMARIZE_AFTER` messages are not yet
-  summarized, a background task folds the oldest into the summary
-  (`prompts/summary.v1.yaml`). Nobody waits for it.
-- **Follow-ups still work:** the `rewrite` step (Section 4) reads this history, so
-  "and for part-timers?" becomes a full question before the search.
+- **Four routes:** the router (`prompts/router.v2.yaml`) picks `documents`, `database`
+  (SQL on the company's tables: people, offices, holidays), `web` or `chat`.
+- **Corrective RAG:** a `grade` step keeps only the passages that help. None? A `retry`
+  writes a new query and searches again; still none, it falls back to the web.
+- **Tools** (`app/tools/`): web search (DuckDuckGo or Tavily) and a read-only SQLite
+  database. Each returns Documents, so the same `generate` cites any source.
+- **Workflow or agent:** `ORCHESTRATION=agent` swaps the fixed graph for a ReAct loop:
+  the LLM calls the tools itself, as often as it needs (up to `AGENT_MAX_STEPS`).
+  Switch between them in the sidebar and compare.
+- **Every answer says what happened:** 🧭 lists the route, searches, grades, retries
+  and tool calls, and the SQL that ran.
 """
 
 
@@ -177,11 +193,18 @@ def render(info: dict, options: dict) -> None:
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
 
-    st.markdown("#### Memory around every answer (Section 8)")
-    st.graphviz_chart(pipeline_dot(MEMORY, "EVERY TURN · the server keeps the conversation"),
+    st.markdown("#### Corrective RAG: when the documents don't have it (Section 9)")
+    st.graphviz_chart(pipeline_dot(CORRECTIVE, "WORKFLOW · GRADE_DOCUMENTS=true"),
                       width="stretch")
-    st.caption("The client sends only the new message and its session_id. The transcript is "
-               "kept whole; only what goes into the PROMPT is trimmed and summarized.")
+    st.caption("Each step runs only if the one before found nothing relevant. Most questions "
+               "stop at the first Grade: one extra LLM call.")
+
+    st.markdown("#### The agent: the LLM decides the steps (Section 9)")
+    st.graphviz_chart(pipeline_dot(AGENT, "AGENT · ORCHESTRATION=agent · a loop"),
+                      width="stretch")
+    st.caption("Reason → Act → Observe repeats until the agent says DONE. More flexible "
+               "than the workflow (two tools for one question, a second try), but more LLM "
+               "calls, more time and less predictable.")
 
     st.markdown("#### This app and the API: two programs, one HTTP boundary")
     st.graphviz_chart(pipeline_dot(API_LAYERS, "EVERY CLICK · port 8501 → HTTP → port 8000"),
@@ -191,9 +214,9 @@ def render(info: dict, options: dict) -> None:
 
     st.markdown("#### The LangGraph flow (sent by the server, GET /info)")
     st.graphviz_chart(langgraph_dot(info["graph"]), width="stretch")
-    st.caption("Dashed gold arrows: the router chooses one. Small talk and general questions → "
-               "`chat`; company questions → `transform → retrieve → rerank → generate`. "
-               "Both reply nodes stream their tokens.")
+    st.caption("Dashed gold arrows: a conditional edge chooses one. The router picks a route; "
+               "`grade` picks generate, retry or web_search; in the agent, `agent` picks "
+               "tools, generate or the end. Switch ORCHESTRATION to see the other graph.")
 
     prompt = prompt_in_use(info, options)
     st.markdown("#### The answer prompt in use")
@@ -244,4 +267,8 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
         ("Upload folder", server["upload_dir"]),
         ("Conversations", server["session_store"]),
         ("Memory", server["memory"]),
+        ("Orchestration", options["orchestration"]),
+        ("Corrective RAG", server["corrective"] if options["grade_documents"] else "off"),
+        ("Web search", server["web_search"]),
+        ("Company database", server["sql_database"]),
     ]

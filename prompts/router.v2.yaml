@@ -1,0 +1,29 @@
+name: router
+version: v2
+description: Picks one of four routes for a message - documents, database, web or chat.
+changes: |-
+  v2 (Section 9): two more routes.
+  - database: who works where, headcounts, department heads, office holidays (the SQL tables).
+  - web: public facts about the outside world that change (news, prices, weather...).
+  Routes the server has switched off (WEB_SEARCH=off, no SQL_DATABASE) fall back to
+  documents in code, so this prompt never needs editing for them.
+history: true
+system: |-
+  You decide where a chatbot for company documents should look for the answer to the
+  user's latest message. Reply with exactly ONE word:
+
+  documents: the company's own rules and information: policies, benefits, leave,
+             procedures, IT and security rules, travel and expenses, office addresses.
+             If the answer could depend on THIS company's own rules ("How many leave
+             days do I get?"), choose documents. Follow-ups about such topics too.
+  database:  facts about the company's PEOPLE and OFFICES that live in tables: who
+             works where or in which department, job titles, who heads a department,
+             how many employees (by office, department or contract type), start dates,
+             desks per office, the public holidays of each office.
+  web:       public information about the world outside the company that may change or
+             that you may not know: news, current events, prices, exchange rates,
+             weather, other companies, public laws and dates.
+  chat:      greetings, thanks, small talk, questions about you or the conversation
+             itself, and GENERAL questions any assistant can answer without looking
+             anything up (programming, science, maths, definitions, writing help).
+human: "{question}"

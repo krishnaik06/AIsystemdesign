@@ -9,6 +9,7 @@ DocuMind command line.
     uv run python -m app.cli reset            delete everything in the vector store
     uv run python -m app.cli prompts [NAME]   list the prompt files, or show one
     uv run python -m app.cli serve            start the HTTP API (Section 6)
+    uv run python -m app.cli db [SQL]         the company database (Section 9)
 
     ask and chat can search only part of the knowledge base:
     uv run python -m app.cli ask "Who manages Berlin?" --source northwind_offices.csv
@@ -31,9 +32,18 @@ DocuMind command line.
     uv run python -m app.cli sessions                # the saved conversations
     uv run python -m app.cli sessions ID             # one of them: summary and window
     uv run python -m app.cli chat --session ID       # carry on where you left off
+
+    Section 9: agentic RAG. --trace shows the route, the grades, retries and tool calls:
+    uv run python -m app.cli ask "How many people work in Berlin?" --trace     # database
+    uv run python -m app.cli ask "What's the weather in Berlin today?" --trace # web
+    uv run python -m app.cli ask "Can I bring my dog to work?" --trace         # grade, retry
+    uv run python -m app.cli ask "Who heads IT, and what's the laptop policy?" --agent --trace
+    uv run python -m app.cli db                      # the company database: its tables
+    uv run python -m app.cli db "SELECT * FROM offices"
 """
 
 import argparse
+import sqlite3
 import sys
 
 from app.config import ROOT, get_settings
@@ -47,6 +57,7 @@ from app.memory.context import count_tokens
 from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
 from app.providers.vectorstore import clear_vector_store, get_vector_store, stored_metadatas
+from app.tools.database import SqlDatabase, UnsafeQuery
 
 
 def format_citations(citations: list[dict]) -> str:
@@ -105,6 +116,10 @@ def print_step(node: str, update: dict) -> None:
             score = doc.metadata.get("rerank_score")
             print(f"               · {source_label(doc.metadata)}"
                   + (f"  (relevance {score:g})" if score is not None else ""))
+    elif node in ("grade", "retry", "web_search", "database", "agent", "tools"):
+        for action in update.get("actions", []):  # Section 9: one line per action
+            action = action.removeprefix(f"{node} → ")  # "grade → 1 of 4" → "1 of 4"
+            print(f"  {node:10} → {action}")
     elif node == "generate":
         citations = update.get("citations", [])
         verified = sum(c["verified"] is True for c in citations)
@@ -132,8 +147,10 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False) 
     if not shown:  # nothing streamed (e.g. "I don't know" without an LLM call)
         print(f"\n🤖 {result['answer']}", end="")
     print()
-    if trace and result.get("route") == "documents":
+    if trace and result.get("documents"):
         print_step("generate", result)
+    if result.get("sql"):  # Section 9: the query the database route ran
+        print(f"\n🗄️  SQL: {result['sql']}")
     if result.get("citations"):
         print(f"\n📌 Cited:\n{format_citations(result['citations'])}")
     if result.get("documents"):  # chat and general answers have no sources
@@ -202,6 +219,26 @@ def cmd_sessions(session_id: str | None) -> None:
     for m in history:
         if m.type != "system":
             print(f"  {'🧑' if m.type == 'human' else '🤖'} {m.content[:200]}")
+
+
+def cmd_db(sql: str | None, rebuild: bool) -> None:
+    """Section 9: the company database the "database" route queries. No API key needed."""
+    settings = get_settings()
+    database = SqlDatabase.from_settings(settings)
+    if database is None:
+        sys.exit("❌ SQL_DATABASE is empty in .env: there is no database route.")
+    database.ensure(rebuild)
+    if rebuild:
+        print(f"🔁 Rebuilt {database.path} from data/database/northwind.sql")
+    if sql is None:
+        print(f"── {database.path} (read-only for the chatbot)\n")
+        print(database.schema())
+        print('\nTry: uv run python -m app.cli db "SELECT city, desks FROM offices"')
+        return
+    try:
+        print(database.run(sql).as_table())
+    except (UnsafeQuery, sqlite3.Error) as error:  # the same walls the chatbot hits
+        sys.exit(f"❌ {error}")
 
 
 def cmd_stats() -> None:
@@ -278,6 +315,9 @@ def add_retrieval_flags(parser) -> None:
     parser.add_argument("--parents", action="store_true", help="PARENT_CONTEXT=true")
     parser.add_argument("--prompt", help="RAG_PROMPT_VERSION, e.g. v1")
     parser.add_argument("--trace", action="store_true", help="print what each step did")
+    # Section 9
+    parser.add_argument("--agent", action="store_true", help="ORCHESTRATION=agent (ReAct)")
+    parser.add_argument("--no-grade", action="store_true", help="GRADE_DOCUMENTS=false")
 
 
 def settings_from(args):
@@ -287,6 +327,8 @@ def settings_from(args):
         ("retrieval_mode", args.mode), ("reranker", args.reranker),
         ("query_transform", args.transform), ("parent_context", args.parents or None),
         ("rag_prompt_version", args.prompt),
+        ("orchestration", "agent" if args.agent else None),
+        ("grade_documents", False if args.no_grade else None),
     ] if value is not None}
     return get_settings().model_copy(update=overrides)
 
@@ -312,6 +354,10 @@ def main() -> None:
     chat_parser.add_argument("--session", help="resume a saved conversation (see: sessions)")
     sessions_parser = commands.add_parser("sessions", help="saved conversations (Section 8)")
     sessions_parser.add_argument("id", nargs="?", help="show one: its summary and window")
+    db_parser = commands.add_parser("db", help="the company database (Section 9)")
+    db_parser.add_argument("sql", nargs="?", help="a SELECT to run (default: show the tables)")
+    db_parser.add_argument("--rebuild", action="store_true",
+                           help="recreate it from data/database/northwind.sql")
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
@@ -335,6 +381,8 @@ def main() -> None:
         cmd_chat(filters_from(args), settings_from(args), args.trace, args.session)
     elif args.command == "sessions":
         cmd_sessions(args.id)
+    elif args.command == "db":
+        cmd_db(args.sql, args.rebuild)
     elif args.command == "stats":
         cmd_stats()
     elif args.command == "reset":

@@ -11,6 +11,9 @@ shows output; all the real work happens behind the API.
 Section 8: the API keeps each conversation (a session). The app sends only the new
 message with its session_id, lists past conversations, and shows what the model
 remembers (🧠 Memory).
+Section 9: the graph may look in the documents, the company database or the web, grade
+what it found and search again. Each answer shows where it came from and what happened
+(🧭), and the sidebar switches between the workflow and the agent.
 Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
@@ -58,15 +61,38 @@ USER_AVATAR = ":material/person:"
 BOT_AVATAR = ":material/smart_toy:"
 # What the app does next, once a step has finished (shown while the answer streams).
 NEXT_STEP = {"transform": "🔎 Searching the documents…", "retrieve": "⚖️ Ranking the passages…",
-             "rerank": "✍️ Writing the answer…"}
+             "rerank": "🧪 Checking the passages…", "grade": "✍️ Writing the answer…",
+             "retry": "🔎 Searching again…", "web_search": "✍️ Writing the answer…",
+             "database": "✍️ Writing the answer…", "agent": "🧰 Using the tools…",
+             "tools": "🤔 Reading the results…"}
 RETRIEVAL_FIELDS = ("retrieval_mode", "reranker", "query_transform")
+# Section 9: where an answer came from
+ROUTE_LABEL = {"documents": "📄 the documents", "database": "🗄️ the company database",
+               "web": "🌐 the web", "chat": "💬 answered directly", "agent": "🤖 the agent"}
+ORIGIN_ICON = {"documents": "📄", "database": "🗄️", "web": "🌐"}
 
 
 def next_step(node: str, step: dict) -> str:
-    """step = the data of a "step" event: {"node": "route", "route": "chat"}."""
+    """step = the data of a "step" event: {"node": "route", "route": "chat", "actions": [..]}."""
     if node == "route":
-        return "💬 Replying…" if step.get("route") == "chat" else "🔎 Searching the documents…"
+        return {"chat": "💬 Replying…", "database": "🗄️ Querying the company database…",
+                "web": "🌐 Searching the web…"}.get(step.get("route"),
+                                                     "🔎 Searching the documents…")
     return NEXT_STEP.get(node, "")
+
+
+def where_from(message: dict) -> str:
+    """'🗄️ the company database', or '📄 the documents → 🌐 the web' after a fallback."""
+    route = message.get("route")
+    if route is None:
+        return ""
+    origins = {s.get("origin", "documents") for s in message.get("sources") or []}
+    label = ROUTE_LABEL[route]
+    if route == "documents" and "web" in origins:  # corrective RAG fell back
+        label += " → nothing relevant, so 🌐 the web"
+    elif route == "agent" and origins:
+        label += " · used " + " ".join(ORIGIN_ICON[o] for o in sorted(origins))
+    return label
 
 
 # ---------------------------------------------------------------
@@ -104,7 +130,8 @@ def load_session(client: api.DocuMindClient, session_id: str) -> None:
 def source_line(source: dict) -> str:
     relevance = source.get("relevance")  # the reranker's score (Section 4)
     score = f" · relevance {relevance:g}" if relevance is not None else ""
-    return f"[{source['number']}] {source['label']}{score}"
+    icon = ORIGIN_ICON.get(source.get("origin", "documents"), "")  # Section 9
+    return f"[{source['number']}] {icon} {source['label']}{score}"
 
 
 def show_user(content: str) -> None:
@@ -141,6 +168,14 @@ def assistant_body(message: dict) -> None:
                     '</div>', unsafe_allow_html=True)
     if message.get("queries"):  # the query transform changed what was searched for
         st.caption("🔎 Searched for: " + " · ".join(f"“{q[:120]}”" for q in message["queries"]))
+    if source := where_from(message):  # Section 9
+        st.caption(f"Answered from: {source}")
+    if message.get("actions"):  # Section 9: route, searches, grades, retries, tool calls
+        with st.expander(f"🧭 How this answer was found · {len(message['actions'])} steps"):
+            st.markdown("\n".join(f"{i}. {html.escape(a)}"
+                                   for i, a in enumerate(message["actions"], start=1)))
+            if message.get("sql"):
+                st.code(message["sql"], language="sql")
     if message.get("citations"):
         with st.container(border=True):
             st.markdown("**Cited Sources**")
@@ -212,10 +247,10 @@ try:
     info = client.info()  # settings, menus, prompts, the graph (GET /info)
     kb = client.documents()  # what's in the knowledge base (GET /documents)
 except api.ApiError as error:
-    header("DocuMind · Section 8 — Conversational memory")
+    header("DocuMind · Section 9 — Agentic RAG")
     cannot_connect(error)
 
-header(f"DocuMind v{info['version']} · Section 8 — Conversational memory")
+header(f"DocuMind v{info['version']} · Section 9 — Agentic RAG")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []  # [{"role", "content", "seconds", "sources", ...}]
@@ -293,6 +328,8 @@ with st.sidebar:
         st.caption(f"Vector DB: `{server['vector_store']}` · collection `{server['collection']}`")
         st.caption(f"Chunking: `{server['chunking']}` · top-k {server['top_k']}")
         st.caption(f"Conversations: `{server['session_store']}`  \nMemory: `{server['memory']}`")
+        st.caption(f"Web search: `{server['web_search']}`  \n"
+                   f"Company database: `{server['sql_database']}`")
         if st.button("🗑️ Clear knowledge base", width="stretch"):
             client.clear()  # DELETE /documents
             st.rerun()
@@ -328,6 +365,18 @@ with st.sidebar:
         chosen = options["rag_prompt_version"]
         prompt = prompts.get(chosen) or info["prompts"][-1]  # "latest" = the newest file
         st.caption(prompt["description"])
+
+        # Section 9: who decides the steps, and corrective RAG on or off
+        st.markdown("**Agentic RAG**")
+        options["orchestration"] = pick(
+            "Orchestration", "orchestration",
+            "workflow: the graph's fixed steps (route → search → grade → retry / web). "
+            "agent: the LLM picks tools in a loop (ReAct)")
+        options["grade_documents"] = st.toggle(
+            "Grade passages (corrective RAG)", value=bool(defaults["grade_documents"]),
+            disabled=options["orchestration"] == "agent",
+            help=f"Workflow only. Nothing relevant → search again, then the web "
+                 f"({server['corrective']})")
 
 # ---------------------------------------------------------------
 # Chat, or the Architecture view
@@ -383,7 +432,9 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
                 step.caption("Thinking…")
                 for event, data in client.chat_stream(body):
                     if event == "step":
-                        step.caption(next_step(data["node"], data))
+                        done = data.get("actions") or []  # Section 9: what just happened
+                        step.caption(next_step(data["node"], data)
+                                     + (f"  \n🧭 {done[-1]}" if done else ""))
                     elif event == "token":
                         text += data["text"]
                         text_box.markdown(text + " ▌")
@@ -402,6 +453,9 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
                 "queries": [] if result["queries"] in ([], [question]) else result["queries"],
                 "citations": result["citations"],
                 "answerable": result["answerable"],
+                "route": result["route"],  # Section 9: where it came from
+                "actions": result["actions"],  # ...and what happened on the way
+                "sql": result["sql"],
             }
         except api.ApiError as error:
             reply = {"role": "assistant", "content": f"⚠️ {error.message}", "error": True}

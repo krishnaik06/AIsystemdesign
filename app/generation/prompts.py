@@ -99,6 +99,10 @@ DECOMPOSE_PROMPT = get_prompt("decompose")
 RERANK_PROMPT = get_prompt("rerank")  # Section 4: the LLM reranker
 CONTEXT_PROMPT = get_prompt("context")  # Section 4: contextual chunks
 SUMMARY_PROMPT = get_prompt("summary")  # Section 8: conversation memory
+GRADE_PROMPT = get_prompt("grade")  # Section 9: corrective RAG
+RETRY_PROMPT = get_prompt("retry")
+SQL_PROMPT = get_prompt("sql")  # Section 9: text-to-SQL
+AGENT_SYSTEM = load_prompt("agent").system  # Section 9: the ReAct agent
 # The answer prompt has several versions: generator.py loads the chosen one
 # (RAG_PROMPT_VERSION in .env).
 

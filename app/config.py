@@ -24,6 +24,10 @@ RerankerName = Literal["none", "llm", "cross-encoder"]
 QueryTransform = Literal["none", "rewrite", "multi-query", "hyde", "decompose"]
 # Section 8: where conversations are kept.
 SessionStoreName = Literal["memory", "sqlite", "redis", "postgres"]
+# Section 9: who decides the steps (we do: a workflow; the LLM does: an agent),
+# and where the web search goes.
+Orchestration = Literal["workflow", "agent"]
+WebSearchName = Literal["off", "duckduckgo", "tavily"]
 
 
 class Settings(BaseSettings):
@@ -101,12 +105,41 @@ class Settings(BaseSettings):
     summarize_after: int = 10  # this many messages not yet summarized → summarize the oldest
     keep_recent: int = 4  # ...but always keep the latest messages word for word
 
+    # ---- Agentic RAG (Section 9) ----
+    # Who decides the steps:
+    #   workflow  WE do, in the graph: route → search → grade → retry or fall back
+    #   agent     the LLM does: it calls tools (documents, web, database) in a loop (ReAct)
+    orchestration: Orchestration = "workflow"
+    # Corrective RAG: grade the passages before answering (one LLM call). None relevant →
+    # search again with a new query, then fall back to the web. false = Section 8's flow.
+    grade_documents: bool = True
+    max_retries: int = 1  # new searches of the documents before falling back
+    # Web search: off | duckduckgo (free, no key) | tavily (needs TAVILY_API_KEY).
+    # The router sends questions about the outside world there, and corrective RAG falls
+    # back to it. Questions then leave the company: turn it off if they must not.
+    web_search: WebSearchName = "duckduckgo"
+    tavily_api_key: SecretStr | None = None
+    web_results: int = 4  # pages per web search
+    # The company database for the "database" route: SQLite, opened READ-ONLY. Created
+    # from data/database/northwind.sql the first time. Empty = no database route.
+    sql_database: str = "storage/northwind.db"
+    sql_max_rows: int = 50  # a query returns at most this many rows
+    agent_max_steps: int = 6  # agent: at most this many rounds of tool calls
+
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
         if not 0 < self.keep_recent < self.summarize_after:
             raise ValueError("KEEP_RECENT must be at least 1 and below SUMMARIZE_AFTER")
         if self.session_store == "postgres" and self.postgres_url is None:
             raise ValueError("SESSION_STORE=postgres needs POSTGRES_URL")
+        return self
+
+    @model_validator(mode="after")
+    def check_agentic(self) -> "Settings":
+        if self.web_search == "tavily" and self.tavily_api_key is None:
+            raise ValueError("WEB_SEARCH=tavily needs TAVILY_API_KEY (or use duckduckgo)")
+        if self.max_retries < 0 or self.agent_max_steps < 1:
+            raise ValueError("MAX_RETRIES must be 0 or more, AGENT_MAX_STEPS 1 or more")
         return self
 
 

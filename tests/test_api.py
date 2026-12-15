@@ -110,14 +110,16 @@ def test_chat_returns_the_answer_with_checked_citations_and_sources(api_settings
                                   "quote": "24 days of paid leave", "verified": True}]
     assert body["sources"] == [{"number": 1, "source": "handbook.md", "section": "Leave",
                                 "label": "handbook.md — Leave", "page": None,
-                                "text": LEAVE, "relevance": None}]
+                                "text": LEAVE, "relevance": None, "origin": "documents",
+                                "url": None}]
 
 
 def test_small_talk_has_no_sources(api_settings):
     with make_client(api_settings, ["chat", "Hello! How can I help?"]) as client:
         body = client.post("/chat", json={"message": "hi"}).json()
     assert body == {"answer": "Hello! How can I help?", "route": "chat", "answerable": True,
-                    "citations": [], "sources": [], "queries": [], "session_id": None}
+                    "citations": [], "sources": [], "queries": [], "session_id": None,
+                    "actions": ["route → chat"], "sql": None}  # Section 9: what happened
 
 
 def test_history_and_filters_reach_the_graph():
@@ -200,7 +202,8 @@ def test_stream_sends_steps_then_tokens_then_done(api_settings):
     assert kinds.index("token") > kinds.index("step")
     steps = [data["node"] for kind, data in events if kind == "step"]
     assert steps == ["route", "transform", "retrieve", "rerank", "generate"]
-    assert events[0][1] == {"node": "route", "route": "documents"}  # which way it went
+    assert events[0][1] == {"node": "route", "route": "documents",  # which way it went
+                            "actions": ["route → documents"]}  # Section 9
     tokens = "".join(data["text"] for kind, data in events if kind == "token")
     done = events[-1][1]
     assert tokens == done["answer"] == "You get 24 days of paid leave [1]."

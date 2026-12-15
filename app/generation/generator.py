@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.generation.prompts import (
     CHAT_PROMPT,
+    GRADE_PROMPT,
+    RETRY_PROMPT,
     ROUTER_PROMPT,
+    SQL_PROMPT,
     SUMMARY_PROMPT,
     format_context,
     get_prompt,
@@ -22,7 +25,9 @@ from app.generation.prompts import (
 HISTORY_LIMIT = 10  # only the last 10 messages go into the prompt (keeps prompts small)
 NO_ANSWER = "I don't know based on the documents."
 
-Route = Literal["documents", "chat"]
+# Section 9: two more places to look. ("agent": the agent decided, not the router.)
+Route = Literal["documents", "database", "web", "chat"]
+ROUTES: tuple[Route, ...] = ("documents", "database", "web", "chat")
 
 
 def recent(history: list[BaseMessage] | None) -> list[BaseMessage]:
@@ -36,11 +41,11 @@ def recent(history: list[BaseMessage] | None) -> list[BaseMessage]:
 def classify_question(
     llm: BaseChatModel, question: str, history: list[BaseMessage] | None = None
 ) -> Route:
-    """Ask the LLM: does this message need the documents, or can it be answered directly?"""
+    """Ask the LLM where to look: documents, database, web, or nowhere (chat)."""
     chain = ROUTER_PROMPT | llm | StrOutputParser()
-    reply = chain.invoke({"question": question, "history": recent(history)})
+    reply = chain.invoke({"question": question, "history": recent(history)}).strip().lower()
     # When unsure, search the documents: an extra search is safer than a made-up answer.
-    return "chat" if reply.strip().lower().startswith("chat") else "documents"
+    return next((route for route in ROUTES if reply.startswith(route)), "documents")
 
 
 def chat_reply(llm: BaseChatModel, question: str, history: list[BaseMessage] | None = None) -> str:
@@ -116,3 +121,50 @@ def generate_answer(
     return chain.invoke(
         {"context": format_context(documents), "question": question, "history": recent(history)}
     )
+
+
+# ---------------------------------------------------------------
+# Section 9: corrective RAG and text-to-SQL
+# ---------------------------------------------------------------
+class Grades(BaseModel):
+    """Which passages help answer the question (corrective RAG)."""
+
+    reason: str = Field(description="One short sentence: why these passages, or why none")
+    relevant: list[int] = Field(description="Numbers of the passages that help; [] if none")
+
+
+def parse_grades(text: str) -> Grades:
+    """JSON if the reply is JSON; otherwise every number in it is a relevant passage."""
+    try:
+        return Grades.model_validate(parse_json_markdown(text))
+    except (ValueError, ValidationError):
+        return Grades(reason=text.strip()[:200],
+                      relevant=[int(n) for n in re.findall(r"\d+", text)])
+
+
+def grade_documents(llm: BaseChatModel, question: str, documents: list[Document]) -> Grades:
+    """ONE call grades every passage (not one call each): cheaper, and just as good for
+    the 4-8 passages that reach this step."""
+    try:
+        chain = GRADE_PROMPT | llm.with_structured_output(Grades, method="json_schema")
+    except NotImplementedError:  # fake models in the tests
+        chain = GRADE_PROMPT | llm | StrOutputParser() | RunnableLambda(parse_grades)
+    grades = chain.invoke({"question": question, "context": format_context(documents)})
+    grades.relevant = sorted({n for n in grades.relevant if 1 <= n <= len(documents)})
+    return grades
+
+
+def retry_query(llm: BaseChatModel, question: str, tried: list[str]) -> str:
+    """A different search query, after the last one found nothing relevant."""
+    chain = RETRY_PROMPT | llm | StrOutputParser()
+    reply = chain.invoke({"question": question, "tried": "\n".join(f"- {q}" for q in tried)})
+    return reply.strip().strip('"').splitlines()[0].strip() if reply.strip() else question
+
+
+def write_sql(llm: BaseChatModel, question: str, schema: str, feedback: str = "") -> str:
+    """Text-to-SQL: the question + the schema → one SELECT ("NONE" if it can't be done).
+    feedback: the previous query and its error, so the model can fix it."""
+    chain = SQL_PROMPT | llm | StrOutputParser()
+    reply = chain.invoke({"question": question, "schema": schema, "feedback": feedback})
+    fenced = re.search(r"```(?:sql)?\s*(.*?)```", reply, re.DOTALL | re.IGNORECASE)
+    return (fenced.group(1) if fenced else reply).strip()

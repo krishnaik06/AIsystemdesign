@@ -1,4 +1,5 @@
-from typing import Literal, TypedDict
+import operator
+from typing import Annotated, Literal, TypedDict
 
 from langchain_core.documents import Document
 from langchain_core.messages import BaseMessage
@@ -16,10 +17,20 @@ class ChatState(TypedDict, total=False):
     history: list[BaseMessage]  # filled by the caller: earlier turns of the conversation
     # (Section 8: from the session: a summary of older turns + the latest ones, in budget)
     filters: Filters  # optional, from the caller: search only matching chunks
-    route: Literal["documents", "chat"]  # filled by the "route" node
+    # filled by "route" (Section 9: four routes), or "agent" when the agent decided
+    route: Literal["documents", "database", "web", "chat", "agent"]
     search_question: str  # filled by "transform": the question, made standalone
-    queries: list[str]  # filled by "transform": what to search for (1 or more)
-    documents: list[Document]  # "retrieve": candidates; "rerank": the best top_k (chat: [])
+    queries: list[str]  # filled by "transform" (or "retry"): what to search for
+    documents: list[Document]  # the passages: from the documents, the web or the database
     answer: str  # filled by the "chat" or "generate" node
-    answerable: bool  # "generate": False when the documents don't contain the answer
+    answerable: bool  # "generate": False when the passages don't contain the answer
     citations: list[dict]  # "generate": passage, source, quote, verified (Section 5)
+
+    # ---- Section 9: agentic RAG ----
+    attempts: int  # "retrieve": how many times the documents were searched
+    grade: dict  # "grade": {"relevant": 1, "total": 4, "reason": "..."}
+    sql: str  # "database": the query that was run
+    # Annotated[..., operator.add] is a REDUCER: a node returns only its NEW items and
+    # LangGraph appends them to the list, instead of replacing it.
+    actions: Annotated[list[str], operator.add]  # what happened, step by step (UI, CLI)
+    scratchpad: Annotated[list[BaseMessage], operator.add]  # the agent's calls + results

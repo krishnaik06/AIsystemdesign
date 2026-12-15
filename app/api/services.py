@@ -46,7 +46,7 @@ from app.api.schemas import (
     SourceOut,
     StoredMessageOut,
 )
-from app.config import ROOT, QueryTransform, RetrievalMode, Settings
+from app.config import ROOT, Orchestration, QueryTransform, RetrievalMode, Settings
 from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import graph_from_store
@@ -142,11 +142,13 @@ class ChatService:
         for number, doc in enumerate(result.get("documents") or [], start=1):
             meta, page = doc.metadata, doc.metadata.get("page")
             score = meta.get("rerank_score")  # set by the reranker (Section 4)
+            origin = meta.get("origin", "documents")  # Section 9: or "web", "database"
             sources.append(SourceOut(
                 number=number, source=str(meta.get("source", "unknown")),
                 label=source_label(meta), section=meta.get("section"),
                 page=page + 1 if isinstance(page, int) else None,
-                text=doc.page_content, relevance=float(score) if score is not None else None))
+                text=doc.page_content, relevance=float(score) if score is not None else None,
+                origin=origin, url=meta.get("source") if origin == "web" else None))
         return ChatResponse(
             answer=result.get("answer", ""),
             route=result.get("route", "documents"),
@@ -154,6 +156,8 @@ class ChatService:
             citations=[CitationOut(**c) for c in result.get("citations") or []],
             sources=sources,
             queries=result.get("queries") or [],
+            actions=result.get("actions") or [],
+            sql=result.get("sql") or None,
         )
 
     def remember(self, request: ChatRequest, response: ChatResponse) -> ChatResponse:
@@ -191,6 +195,8 @@ class ChatService:
                 step = {"node": event.node}
                 if event.node == "route":  # which way it went: the UI says what comes next
                     step["route"] = event.data.get("route")
+                if event.data.get("actions"):  # Section 9: "grade → 0 of 4 relevant"...
+                    step["actions"] = event.data["actions"]
                 yield "step", step
             elif event.kind == "text" and event.data.startswith(shown):
                 yield "token", {"text": event.data[len(shown):]}  # only the new characters
@@ -392,6 +398,12 @@ def server_info(services: Services, version: str) -> ServerInfo:
             "session_store": session_store_label(s),
             "memory": f"{s.history_max_tokens} tokens · summarize after {s.summarize_after} "
                       f"· keep {s.keep_recent}",
+            "web_search": s.web_search + (f" · {s.web_results} pages" if s.web_search != "off"
+                                          else ""),
+            "sql_database": s.sql_database or "off",
+            "corrective": f"grade passages · {s.max_retries} retry · then the web"
+                          if s.web_search != "off" else f"grade passages · {s.max_retries} retry",
+            "agent_max_steps": str(s.agent_max_steps),
         },
         defaults=services.chat.defaults,
         choices={
@@ -399,6 +411,7 @@ def server_info(services: Services, version: str) -> ServerInfo:
             "reranker": available_rerankers(),  # cross-encoder only if its extra is installed
             "query_transform": list(typing.get_args(QueryTransform)),
             "rag_prompt_version": ["latest", *versions("rag_answer")],
+            "orchestration": list(typing.get_args(Orchestration)),
         },
         prompts=[PromptInfo(version=p.version, description=p.description,
                             system=p.system, human=p.human)

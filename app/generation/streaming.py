@@ -1,10 +1,13 @@
 """
 Stream the answer while it is being written, instead of waiting for all of it.
 
-graph.stream(..., stream_mode=["updates", "messages"]) gives two kinds of events:
+graph.stream(..., stream_mode=["updates", "messages", "values"]) gives three kinds of events:
 
     ("updates",  {"retrieve": {...}})        a node finished: what it returned
     ("messages", (token_chunk, metadata))    a few characters from an LLM call
+    ("values",   {...the whole state...})    the state after each step: the last one is
+                                             the final result (Section 9: with the lists
+                                             that reducers append to, like "actions")
 
 Every LLM call streams tokens (the router, the reranker...), so we keep only those from
 the nodes that write the reply: "chat" (plain text) and "generate" (RagAnswer JSON).
@@ -47,10 +50,11 @@ def partial_answer(raw: str) -> str:
 def stream_graph(graph, state: dict) -> Iterator[Event]:
     """Run the graph once, yielding steps and the growing reply, then the final state."""
     result, raw, shown = dict(state), {}, ""
-    for mode, payload in graph.stream(state, stream_mode=["updates", "messages"]):
-        if mode == "updates":
+    for mode, payload in graph.stream(state, stream_mode=["updates", "messages", "values"]):
+        if mode == "values":
+            result = payload  # LangGraph merged every update (reducers included) for us
+        elif mode == "updates":
             for node, update in payload.items():
-                result.update(update or {})
                 yield Event("step", node, update or {})
         else:
             chunk, metadata = payload

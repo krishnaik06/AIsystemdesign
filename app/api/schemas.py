@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.config import QueryTransform, RerankerName, RetrievalMode
+from app.config import Orchestration, QueryTransform, RerankerName, RetrievalMode
 
 
 # ---------------------------------------------------------------
@@ -52,6 +52,9 @@ class ChatOptions(BaseModel):
     query_transform: QueryTransform | None = None
     parent_context: bool | None = None
     rag_prompt_version: str | None = Field(None, examples=["latest"])
+    # Section 9: who decides the steps, and corrective RAG on or off
+    orchestration: Orchestration | None = None
+    grade_documents: bool | None = None
 
     def overrides(self) -> dict:
         """Only the fields the client set: {"reranker": "none"}."""
@@ -102,16 +105,24 @@ class SourceOut(BaseModel):
     page: int | None = Field(None, description="1-based page number (PDF)")
     text: str = Field("", description="The passage itself, as the LLM saw it")
     relevance: float | None = Field(None, description="The reranker's score, if it ran")
+    origin: Literal["documents", "web", "database"] = Field(
+        "documents", description="Section 9: where the passage came from")
+    url: str | None = Field(None, description="Web pages: the page's address")
 
 
 class ChatResponse(BaseModel):
     answer: str
-    route: Literal["chat", "documents"] = Field(
-        description="chat: small talk or a general question · documents: searched the docs")
+    route: Literal["chat", "documents", "database", "web", "agent"] = Field(
+        description="chat: answered directly · documents / database / web: where the "
+                    "router looked · agent: the agent chose its tools (Section 9)")
     answerable: bool = Field(description="False: the documents don't contain the answer")
     citations: list[CitationOut] = []
     sources: list[SourceOut] = []
     queries: list[str] = Field([], description="What was searched for, after the transform")
+    actions: list[str] = Field([], description="Section 9: what the graph did, step by step",
+                               examples=[["route → documents", "grade → 0 of 4 passages "
+                                          "relevant", "retry → new query \"...\""]])
+    sql: str | None = Field(None, description="The SQL query run on the company database")
     session_id: str | None = Field(None, description="The conversation this turn was saved to")
 
 

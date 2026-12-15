@@ -141,7 +141,7 @@ def test_document_answer_shows_checked_citations_and_passages(ui_for, ui_setting
     assert "✓ quote found in the passage" in page  # "24 days of paid leave" is in it
     assert "⚠️ quote NOT found in the passage" in page  # "30 days of leave" is not
     passages = " ".join(c.value for c in app.caption)
-    assert "[1] handbook.md" in passages and LEAVE in passages  # the text came over HTTP
+    assert "[1] 📄 handbook.md" in passages and LEAVE in passages  # the text came over HTTP
 
 
 def test_sidebar_options_travel_with_the_question(ui_for, ui_settings):
@@ -214,7 +214,7 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 5  # ingestion, question, memory, UI ↔ API layers, the graph
+    assert len(charts) == 6  # ingestion, question, corrective, agent, UI ↔ API, the graph
     assert not at.chat_input  # the chat is hidden in this view
 
 
@@ -307,3 +307,66 @@ def test_memory_view_before_the_first_question(ui_for, ui_settings):
     app = ui_for(services_for(ui_settings, ["x"])).run()
     app.radio[0].set_value("🧠 Memory").run()
     assert "Ask a question first" in app.info[0].value
+
+
+# ---------------------------------------------------------------
+# Section 9: where each answer came from, and what happened on the way
+# ---------------------------------------------------------------
+def test_a_database_answer_shows_its_route_steps_and_sql(ui_for, ui_settings, tmp_path):
+    from app.tools.database import SqlDatabase
+
+    sql = "SELECT COUNT(*) AS n FROM offices"
+    reply = json.dumps({"answerable": True, "answer": "Northwind has 5 offices [1].",
+                        "citations": [{"passage": 1, "quote": "| 5 |"}]})
+    llm = FakeListChatModel(responses=["database", sql, reply])
+    store = InMemoryVectorStore(DeterministicFakeEmbedding(size=8))
+    graph = build_graph(llm, get_retriever(store, top_k=1),
+                        database=SqlDatabase(tmp_path / "n.db"))
+    app = ui_for(services_for(ui_settings, [], store=store, graph=graph)).run()
+    app.chat_input[0].set_value("How many offices?").run()
+
+    assert not app.exception
+    captions = " ".join(c.value for c in app.caption)
+    assert "Answered from: 🗄️ the company database" in captions
+    steps = next(e for e in app.expander if e.label.startswith("🧭"))
+    assert steps.label == "🧭 How this answer was found · 2 steps"
+    assert "1. route → database" in page_text(app)
+    assert app.code[0].value == sql and app.code[0].language == "sql"
+    assert "[1] 🗄️ n.db — SQL query" in captions
+
+
+def test_a_web_fallback_says_so(ui_for, ui_settings):
+    from tests.test_agentic import FakeWeb, grades
+
+    store = InMemoryVectorStore(DeterministicFakeEmbedding(size=8))
+    store.add_texts(["Smart casual is fine."], metadatas=[{"source": "handbook.md"}])
+    reply = json.dumps({"answerable": True, "answer": "It is 4°C [1].", "citations": []})
+    llm = FakeListChatModel(responses=["documents", grades(), "weather Berlin", grades(), reply])
+    graph = build_graph(llm, get_retriever(store, top_k=1), grade=True, web=FakeWeb())
+    app = ui_for(services_for(ui_settings, [], store=store, graph=graph)).run()
+    app.chat_input[0].set_value("Weather in Berlin?").run()
+
+    captions = " ".join(c.value for c in app.caption)
+    assert "📄 the documents → nothing relevant, so 🌐 the web" in captions
+    assert "[1] 🌐 https://example.com/weather — Berlin weather" in captions
+
+
+def test_the_sidebar_switches_to_the_agent(ui_for, ui_settings):
+    built = []
+
+    def make_graph(overrides):
+        built.append(overrides)
+        return build_graph(FakeListChatModel(responses=["chat", "From the agent graph."]),
+                           get_retriever(InMemoryVectorStore(DeterministicFakeEmbedding(size=8)),
+                                         top_k=1))
+
+    app = ui_for(services_for(ui_settings, ["chat", "Default."], make_graph=make_graph)).run()
+    orchestration = next(s for s in app.selectbox if s.label == "Orchestration")
+    assert orchestration.options == ["workflow", "agent"]  # from GET /info
+    orchestration.set_value("agent").run()
+    grading = next(t for t in app.toggle if t.label.startswith("Grade passages"))
+    assert grading.disabled  # grading is a workflow step: the agent judges for itself
+    app.chat_input[0].set_value("hi").run()
+
+    assert "From the agent graph." in page_text(app)
+    assert built == [{"orchestration": "agent"}]
