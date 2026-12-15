@@ -16,8 +16,8 @@ The course is **one project that grows branch by branch**. We build a **working 
 then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► 11-multi-tenant ──► 12-evaluation ──► ...
-         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data    users and tenants  measured
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► 11-multi-tenant ──► 12-evaluation ──► 13-testing ──► ...
+         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data    users and tenants  measured    tested
          (v0.1)                                                                                      (v0.2)                                                 (v0.3)                                                        (v0.4)
 ```
 
@@ -36,7 +36,8 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 10 | `10-multimodal-rag` | Tables in PDFs found by their layout and kept whole; images and charts described by a vision model (the UI shows the picture); CSV files loaded as SQL tables for text-to-SQL over more data; a filter by kind (text, tables, images); a GraphRAG demo | Multi-modal and multi-source RAG, which data goes where, GraphRAG concepts |
 | 11 | `11-multi-tenant` | Users with their own API keys and signed tokens (JWT), tenant and group on every chunk, a scope filter inside the vector store that every search must carry, conversations, jobs and images kept per user and tenant, admin and member roles, sign-in in the UI. Tag `v0.4` | Multi-tenancy designs, authentication vs authorization, document-level access control |
 | 12 | `12-evaluation` | A golden dataset of 36 checked questions (with "I don't know" ones), retrieval metrics (hit rate, recall@k, MRR) and answer metrics, an LLM-as-judge for faithfulness, relevance and correctness, synthetic questions for review, RAGAS, and a quality gate in CI that fails a pull request when the numbers drop | Retrieval and generation metrics, golden datasets, LLM-as-judge, evals in CI |
-| 13 | `13-testing` *(coming)* | Tests designed as a whole: fake providers, integration tests with a real vector DB, non-deterministic outputs | Testing AI systems in depth |
+| 13 | `13-testing` | The tests designed as a whole: one home for fake providers (a scripted LLM, keyword embeddings), three layers (unit with the network blocked, integration against real Qdrant, Redis and Postgres in Docker, live against OpenAI), answers that vary checked by properties and k-of-n runs, property-based tests, snapshots of what the model is sent, contract tests, a coverage floor in CI | Test layers for AI systems, fakes and contracts, testing non-deterministic outputs |
+| 14 | `14-guardrails` *(coming)* | OWASP Top 10 for LLMs, an input guard and an output guard, retrieved documents treated as untrusted | Guardrails and security |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.5 … v1.0 |
 
 ### Getting the code
@@ -68,6 +69,7 @@ Check out each branch in order. After **every** checkout, run `uv sync`: each se
 | 10 · Multi-modal | `git checkout 10-multimodal-rag` | `uv sync` · copy the new **Multi-modal RAG** block from `.env.example` into `.env` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` · then start the API and the UI as in 7 | [sections/10-multimodal-rag/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/10-multimodal-rag/sections/10-multimodal-rag/README.md) |
 | 11 · Users and tenants | `git checkout 11-multi-tenant` | `uv sync` · copy the new **Users and tenants** block from `.env.example` into `.env` (`AUTH=on`, a `JWT_SECRET`) · `uv run python -m app.cli users demo` · `reset`, then `ingest` the sample and `data/tenants/` as in the section README | [sections/11-multi-tenant/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/11-multi-tenant/sections/11-multi-tenant/README.md) |
 | 12 · Evaluation | `git checkout 12-evaluation` | `uv sync` · `uv run python -m evals.run --free` (no key needed) · with a key: `uv run python -m evals.run` · optional: `JUDGE_MODEL` from the new **Evaluation** block of `.env.example` | [sections/12-evaluation/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/12-evaluation/sections/12-evaluation/README.md) |
+| 13 · Testing | `git checkout 13-testing` | `uv sync` · `uv run pytest` · integration: `docker compose up -d qdrant redis postgres`, then `uv run --extra redis --extra postgres pytest --integration -m integration` · with a key: `uv run pytest --live -m live` | [sections/13-testing/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/13-testing/sections/13-testing/README.md) |
 
 **Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
 chunks stored by the previous section don't match the new ones. `reset` empties the vector store
@@ -97,6 +99,7 @@ git diff 08-memory 09-agentic-rag -- app/graph/ app/tools/ prompts/
 git diff 09-agentic-rag 10-multimodal-rag -- app/ingestion/ app/tools/ prompts/
 git diff 10-multimodal-rag 11-multi-tenant -- app/auth/ app/api/ app/retrieval/
 git diff 11-multi-tenant 12-evaluation -- evals/ prompts/ .github/
+git diff 12-evaluation 13-testing -- tests/ .github/
 ```
 
 ### Tips
@@ -104,7 +107,7 @@ git diff 11-multi-tenant 12-evaluation -- evals/ prompts/ .github/
 | Situation | Command |
 |---|---|
 | Which branch am I on? | `git branch --show-current` |
-| Get the latest version of a section | `git checkout 12-evaluation && git pull` |
+| Get the latest version of a section | `git checkout 13-testing && git pull` |
 | `git checkout` says *"pathspec '09-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
 | Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
@@ -131,7 +134,8 @@ git diff 11-multi-tenant 12-evaluation -- evals/ prompts/ .github/
 │   ├── 09-agentic-rag/
 │   ├── 10-multimodal-rag/
 │   ├── 11-multi-tenant/
-│   └── 12-evaluation/
+│   ├── 12-evaluation/
+│   └── 13-testing/
 ├── app/                 ← the DocuMind application (grows every section)
 │   ├── api/             ← the HTTP API: FastAPI routes, schemas, services (from 06)
 │   ├── auth/            ← users, API keys, tokens and access rules: who may see what (from 11)
@@ -140,13 +144,13 @@ git diff 11-multi-tenant 12-evaluation -- evals/ prompts/ .github/
 ├── evals/               ← the golden dataset, metrics, an LLM judge and the CI quality gate (from 12)
 ├── prompts/             ← every prompt as a versioned YAML file (from 05)
 ├── ui/                  ← the Streamlit chat app (from 07: a client of the API, ui/client.py)
-├── tests/               ← automated tests (run offline with fake models, no API key)
+├── tests/               ← automated tests: unit (offline, fake models), integration/ and live/ (from 13)
 ├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
 ├── data/database/       ← the company database's tables, as SQL (from 09) and CSV files (from 10)
 ├── data/tenants/        ← documents for a second company and an HR-only group (from 11)
 ├── data/eval/           ← question sets for experiments (from 02)
-├── .github/workflows/   ← CI: lint + tests on every push, evals on every pull request (from 12)
+├── .github/workflows/   ← CI: lint, tests and integration tests on every push (13), evals on every PR (12)
 ├── docker-compose.yml   ← optional servers: Qdrant (from 03), Redis and Postgres (from 08)
 ├── pyproject.toml       ← dependencies (managed by uv)
 └── .env.example         ← copy to .env and add your OpenAI API key
