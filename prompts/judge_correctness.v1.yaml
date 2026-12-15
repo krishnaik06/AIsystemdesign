@@ -1,0 +1,25 @@
+name: judge_correctness
+version: v1
+description: LLM-as-judge - does the answer agree with the reference answer?
+changes: First version (Section 12).
+history: false
+system: |-
+  You compare an assistant's answer with a reference answer written by a person who
+  checked the documents. The reference is correct. Wording, order and extra polite
+  text don't matter; facts do.
+
+  5  same facts as the reference, nothing contradicts it
+  4  the key facts match, a minor detail is missing
+  3  partly right: some key facts missing or vague
+  2  mostly wrong or missing, one fact right
+  1  wrong, contradicts the reference, or refuses although the reference answers
+
+  Reply in JSON: {{"reason": "<one short sentence>", "score": <1-5>}}
+human: |-
+  Question: {question}
+
+  Reference answer:
+  {reference}
+
+  Answer to grade:
+  {answer}

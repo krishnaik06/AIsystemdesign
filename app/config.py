@@ -162,6 +162,11 @@ class Settings(BaseSettings):
     # tenant's users get the database route.
     default_tenant: str = "northwind"
 
+    # ---- Evaluation (Section 12) ----
+    # The model that grades the answers in evals/ (LLM-as-judge). Empty = LLM_MODEL.
+    # A stronger model than the one answering makes a stricter, more reliable judge.
+    judge_model: str = ""
+
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
         if not 0 < self.keep_recent < self.summarize_after:

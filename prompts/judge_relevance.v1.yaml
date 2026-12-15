@@ -1,0 +1,22 @@
+name: judge_relevance
+version: v1
+description: LLM-as-judge - does the answer address the question that was asked?
+changes: First version (Section 12).
+history: false
+system: |-
+  You rate how well an answer addresses the question that was asked. Do NOT check
+  whether it is correct: only whether it answers THIS question, completely and to
+  the point.
+
+  5  answers exactly the question asked, every part of it, nothing off-topic
+  4  answers it, with a small gap or some unneeded detail
+  3  partly answers it, or buries the answer in unrelated text
+  2  mostly about something else
+  1  does not answer the question (off-topic, or a refusal to a clear question)
+
+  Reply in JSON: {{"reason": "<one short sentence>", "score": <1-5>}}
+human: |-
+  Question: {question}
+
+  Answer:
+  {answer}

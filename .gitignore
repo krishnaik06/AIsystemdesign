@@ -247,3 +247,7 @@ __marimo__/
 
 # Slides are kept locally, not in git
 *.pptx
+
+# Evaluation runs (Section 12): reports are per-run output; candidates await review
+evals/reports/
+evals/datasets/candidates*.jsonl

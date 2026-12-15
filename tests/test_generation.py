@@ -56,7 +56,7 @@ def test_every_prompt_file_loads_and_matches_its_name(path):
     assert (prompt.name, prompt.version) == (name, version)
     assert prompt.description and prompt.system and prompt.human
     assert "question" in prompt.template().input_variables or name in (
-        "context", "summary", "describe_image")
+        "context", "summary", "describe_image", "synthetic_qa")
 
 
 def test_every_answer_prompt_takes_the_same_inputs():

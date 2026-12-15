@@ -1,0 +1,49 @@
+{
+  "_readme": "The CI quality gate (evals/run.py --gate). floors: the bar the team agreed on. tolerance: the biggest drop from the last accepted run (metrics) that still passes. Change floors and tolerances by hand, in a reviewed PR. Replace metrics with:  uv run python -m evals.run [--free] --save-baseline",
+  "free": {
+    "floors": {
+      "hit_rate": 0.8,
+      "recall": 0.8,
+      "mrr": 0.7
+    },
+    "tolerance": {
+      "hit_rate": 0.0,
+      "recall": 0.0,
+      "mrr": 0.0,
+      "candidate_recall": 0.0
+    },
+    "metrics": {
+      "hit_rate": 0.84,
+      "recall": 0.84,
+      "mrr": 0.8,
+      "candidate_recall": 0.88
+    },
+    "dataset": "golden.v1.jsonl",
+    "saved": "2026-12-15T15:07:07"
+  },
+  "full": {
+    "floors": {
+      "hit_rate": 0.85,
+      "answer_correct": 0.75,
+      "refusal_accuracy": 0.8,
+      "citations": 0.8,
+      "route_accuracy": 0.85,
+      "faithfulness": 0.85,
+      "answer_relevance": 0.75,
+      "correctness": 0.7
+    },
+    "tolerance": {
+      "hit_rate": 0.05,
+      "recall": 0.05,
+      "mrr": 0.05,
+      "answer_correct": 0.07,
+      "refusal_accuracy": 0.1,
+      "citations": 0.05,
+      "route_accuracy": 0.05,
+      "faithfulness": 0.05,
+      "answer_relevance": 0.07,
+      "correctness": 0.07
+    },
+    "metrics": null
+  }
+}

@@ -16,82 +16,91 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 11 · Users and tenants"
-BRANCH = "11-multi-tenant"
-PREVIOUS = "10-multimodal-rag"  # the branch before this one (None: this is the first)
+SECTION = "Section 12 · Evaluation"
+BRANCH = "12-evaluation"
+PREVIOUS = "11-multi-tenant"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .pdf .docx .html .csv\n.png .jpg · uploaded by an admin", True),
+    ("Files", ".md .pdf .docx .html .csv\n.png .jpg · uploaded by an admin", False),
     ("Loaders", "PDFs: text + tables\n+ images → descriptions", False),
     ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", False),
     ("Context", "optional: title › section\nor an LLM sentence", False),
-    ("Stamp", "+ tenant and group\non every chunk", True),
-    ("Vector store", "Chroma or Qdrant\nids include the tenant", True),
+    ("Stamp", "+ tenant and group\non every chunk", False),
+    ("Vector store", "Chroma or Qdrant\nids include the tenant", False),
 ]
 QUERY = [
-    ("Question", "UI → POST /chat/stream\n+ a token or API key", True),
-    ("Who?", "the user: tenant,\nrole, groups", True),
-    ("Memory", "only the user's\nown conversations", True),
-    ("Route", "router v3 · the database\nonly for its tenant", True),
-    ("Search", "+ tenant and group filter,\ninside the database", True),
+    ("Question", "UI → POST /chat/stream\n+ a token or API key", False),
+    ("Who?", "the user: tenant,\nrole, groups", False),
+    ("Memory", "only the user's\nown conversations", False),
+    ("Route", "router v3 · the database\nonly for its tenant", False),
+    ("Search", "+ tenant and group filter,\ninside the database", False),
     ("Grade", "relevant? no → retry,\nthen fall back to the web", False),
     ("Answer", "streamed · quotes checked\nfrom what they may read", False),
 ]
+# Section 12: measure before you optimize. The app doesn't change: it gets measured.
+EVALUATION = [
+    ("Golden set", "evals/datasets/golden.v1.jsonl\n36 questions + evidence", True),
+    ("Run", "the real graph, on a\nfresh copy of data/sample", True),
+    ("Measure", "hit rate · recall@k · MRR\nfacts · refusals · citations", True),
+    ("Judge", "LLM-as-judge: faithfulness\nrelevance · correctness", True),
+    ("Report", "evals/reports/*.json\n--compare two runs", True),
+    ("Gate", "below evals/baseline.json?\nCI fails → no merge", True),
+]
 # Section 11: what decides what one user can find.
 TENANCY = [
-    ("Sign in", "API key → POST /auth/token\n→ a JWT (JWT_MINUTES)", True),
-    ("Who", "current_user(): the token,\nor the key's hash", True),
-    ("Scope", "tenant = theirs ·\ngroup in their groups", True),
-    ("Filter", "inside the vector store:\nbefore ranking", True),
-    ("Fail closed", "no scope → the search\nis refused (AUTH=on)", True),
-    ("Their data", "chunks · sessions · jobs\n· images · the database", True),
+    ("Sign in", "API key → POST /auth/token\n→ a JWT (JWT_MINUTES)", False),
+    ("Who", "current_user(): the token,\nor the key's hash", False),
+    ("Scope", "tenant = theirs ·\ngroup in their groups", False),
+    ("Filter", "inside the vector store:\nbefore ranking", False),
+    ("Fail closed", "no scope → the search\nis refused (AUTH=on)", False),
+    ("Their data", "chunks · sessions · jobs\n· images · the database", False),
 ]
 # Section 10: one PDF page becomes three kinds of chunk.
 MULTIMODAL = [
     ("PDF page", "pdfplumber: where\nevery character is", False),
-    ("Tables", "found by layout →\nMarkdown + caption", True),
-    ("Text", "the page without\nthe tables", True),
-    ("Images", "pypdf → PNG\n(icons skipped)", True),
-    ("Describe", "a vision model writes\nevery label and number", True),
-    ("Chunks", "content_type: text ·\ntable · image", True),
+    ("Tables", "found by layout →\nMarkdown + caption", False),
+    ("Text", "the page without\nthe tables", False),
+    ("Images", "pypdf → PNG\n(icons skipped)", False),
+    ("Describe", "a vision model writes\nevery label and number", False),
+    ("Chunks", "content_type: text ·\ntable · image", False),
 ]
 # Section 10: structured data goes to SQL, not to the vector store.
 MULTISOURCE = [
-    ("CSV files", "data/database/*.csv\nexpense claims, budgets", True),
-    ("Tables", "one per file, types\nfrom the values", True),
-    ("Schema", "+ row counts and every\nvalue of short columns", True),
-    ("sql v2", "uses the values\nexactly", True),
+    ("CSV files", "data/database/*.csv\nexpense claims, budgets", False),
+    ("Tables", "one per file, types\nfrom the values", False),
+    ("Schema", "+ row counts and every\nvalue of short columns", False),
+    ("sql v2", "uses the values\nexactly", False),
     ("Read-only run", "the same 4 walls\nas Section 9", False),
 ]
 # Section 9: corrective RAG, when the documents don't have it (GRADE_DOCUMENTS=true).
 CORRECTIVE = [
     ("Search", "the documents\nretrieve → rerank", False),
-    ("Grade", "one LLM call: which\npassages help?", True),
-    ("Retry", "none relevant: a new\nquery (MAX_RETRIES)", True),
-    ("Search again", "retrieve → rerank\n→ grade", True),
-    ("Web fallback", "still none: search\nthe web (WEB_SEARCH)", True),
+    ("Grade", "one LLM call: which\npassages help?", False),
+    ("Retry", "none relevant: a new\nquery (MAX_RETRIES)", False),
+    ("Search again", "retrieve → rerank\n→ grade", False),
+    ("Web fallback", "still none: search\nthe web (WEB_SEARCH)", False),
     ("Generate", "from what is relevant,\nor \"I don't know\"", False),
 ]
 # Section 9: ORCHESTRATION=agent, the ReAct loop.
 AGENT = [
     ("Question", "+ the conversation", False),
-    ("Reason", "the LLM reads all\nresults so far", True),
-    ("Act", "tool calls: documents\n· database · web", True),
-    ("Observe", "results → scratchpad\n→ Reason again", True),
-    ("Done", "\"DONE\", or after\nAGENT_MAX_STEPS", True),
+    ("Reason", "the LLM reads all\nresults so far", False),
+    ("Act", "tool calls: documents\n· database · web", False),
+    ("Observe", "results → scratchpad\n→ Reason again", False),
+    ("Done", "\"DONE\", or after\nAGENT_MAX_STEPS", False),
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES: set[str] = {"route", "agent", "tools"}  # only the routes and tools a user may use
+GOLD_NODES: set[str] = set()  # Section 12 changes no node: it measures them
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
     ("Streamlit UI", "ui/streamlit_app.py\n→ ui/client.py (httpx)", False),
-    ("Middleware", "X-Request-ID · timing log\n+ who asked", True),
-    ("Who", "current_user(): Bearer token\nor X-API-Key → User", True),
-    ("Routes", "/chat/stream · /documents\n+ /auth/token · /me", True),
-    ("Services", "every call takes the user\n→ their scope (access.py)", True),
+    ("Middleware", "X-Request-ID · timing log\n+ who asked", False),
+    ("Who", "current_user(): Bearer token\nor X-API-Key → User", False),
+    ("Routes", "/chat/stream · /documents\n+ /auth/token · /me", False),
+    ("Services", "every call takes the user\n→ their scope (access.py)", False),
     ("Graph", "ORCHESTRATION\nworkflow or agent", False),
 ]
 
@@ -128,6 +137,14 @@ MODULES = [
     ("Tokens", "app/auth/tokens.py", "Signed JWTs: who you are, for JWT_MINUTES"),
     ("Access", "app/auth/access.py", "The scope filter every search gets · routes · roles"),
     ("Auth routes", "app/api/routes/auth.py", "POST /auth/token (key → token) · GET /me"),
+    ("Golden set", "evals/datasets/golden.v1.jsonl", "36 questions: facts, evidence, refusals"),
+    ("Metrics", "evals/metrics.py", "Hit rate, recall@k, MRR, facts, refusals · the gate"),
+    ("Judge", "evals/judge.py", "LLM-as-judge: faithfulness, relevance, correctness"),
+    ("Judge prompts", "prompts/judge_*.v1.yaml", "One narrow question each, with a rubric"),
+    ("Synthetic Q&A", "evals/synthetic.py", "Drafts questions from chunks, quote checked"),
+    ("Eval runner", "evals/run.py", "Runs the set → report · --compare · --gate (CI)"),
+    ("RAGAS", "evals/ragas_eval.py", "The same report scored by RAGAS (optional)"),
+    ("Eval CI", ".github/workflows/evals.yml", "Every PR: free gate; full run with the key"),
     ("Tenant data", "data/tenants/", "Northwind HR-only bands · a second company"),
     ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
     ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
@@ -149,17 +166,18 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Up to Section 10 everyone saw everything: one company, no accounts.** Section 11 serves
-many companies (tenants) from one deployment, and each person sees only what they may.
+**Up to Section 11 we changed DocuMind and checked a few questions by eye.** Section 12
+measures it, so a change is kept because a number went up, not because an answer looked good.
 
-- **Who:** every user has their own API key (stored hashed). The UI trades it for a
-  short-lived signed token (JWT) at `POST /auth/token`. `AUTH=on` turns this on.
-- **Tenant and group on every chunk:** set at ingestion. A search gets the user's scope
-  (their tenant, their groups) as a filter INSIDE the vector store, before ranking.
-- **Fail closed:** with `AUTH=on`, a search without that scope is refused, not run.
-- **Everything else too:** conversations belong to their user, upload jobs and images to
-  their tenant, and the company database only to its own tenant.
-- **Roles:** admins add and remove their tenant's documents; members ask.
+- **A golden dataset:** 36 questions with what a good answer needs: the facts, the text the
+  search must find (evidence), and "I don't know" for questions the documents can't answer.
+- **Metrics without an LLM:** retrieval hit rate, recall@k and MRR; facts in the answer;
+  refusals; checked citations; the route; latency. Free and the same every run.
+- **LLM-as-judge:** faithfulness (is every claim in the passages?), answer relevance and
+  correctness against a reference. One narrow prompt each, with a rubric and a reason.
+- **Synthetic questions:** an LLM drafts candidates from the chunks; a person reviews them.
+- **A gate in CI:** every pull request runs the set; a drop below `evals/baseline.json` fails.
+- **The app is unchanged:** nothing is gold in the flows below. Run `python -m evals.run`.
 """
 
 
@@ -223,6 +241,12 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Evaluation: measure before you optimize (Section 12)")
+    st.graphviz_chart(pipeline_dot(EVALUATION, "EVERY CHANGE · python -m evals.run"),
+                      width="stretch")
+    st.caption("--free measures retrieval with keywords only: no API key, so it runs on every "
+               "pull request. The full run asks every question for real and judges the answers.")
 
     st.markdown("#### Users and tenants: what one user can find (Section 11)")
     st.graphviz_chart(pipeline_dot(TENANCY, "EVERY REQUEST · AUTH=on"), width="stretch")

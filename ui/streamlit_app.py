@@ -295,7 +295,7 @@ def process(client: api.DocuMindClient, files: list[tuple[str, bytes]],
 # ---------------------------------------------------------------
 # Connect: everything below comes from the API
 # ---------------------------------------------------------------
-SUBTITLE = "Section 11 — Users and tenants"
+SUBTITLE = "Section 12 — Evaluation"
 client = get_client()
 try:
     auth_on = client.health().get("auth") == "on"  # GET /health: open, no key needed

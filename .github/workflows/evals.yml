@@ -1,0 +1,47 @@
+name: Evals
+
+# Section 12: measure every pull request on the golden dataset, and fail the check
+# when quality drops below evals/baseline.json. Make it a merge blocker in
+# GitHub → Settings → Branches → branch protection → "Require status checks to pass".
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  retrieval:
+    name: Retrieval eval (free)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Golden set, BM25 retrieval, gated (no API key needed)
+        run: uv run python -m evals.run --free --gate
+
+  full:
+    name: Full eval (LLM + judge)
+    needs: retrieval
+    runs-on: ubuntu-latest
+    env:
+      # Repository secret. Pull requests from forks don't get secrets: the job is skipped.
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - name: No OPENAI_API_KEY secret
+        if: env.OPENAI_API_KEY == ''
+        run: echo "::notice::No OPENAI_API_KEY secret, so the full evaluation was skipped."
+      - uses: actions/checkout@v4
+        if: env.OPENAI_API_KEY != ''
+      - uses: astral-sh/setup-uv@v6
+        if: env.OPENAI_API_KEY != ''
+      - run: uv sync
+        if: env.OPENAI_API_KEY != ''
+      - name: Golden set through the real pipeline, judged, gated (a few cents)
+        if: env.OPENAI_API_KEY != ''
+        run: uv run python -m evals.run --gate
+      - name: Keep the report (Actions → this run → Artifacts)
+        if: always() && env.OPENAI_API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: evals/reports/
+          if-no-files-found: ignore
