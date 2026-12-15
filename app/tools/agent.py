@@ -63,7 +63,8 @@ def make_tools(
     tools = [StructuredTool.from_function(
         search_documents, response_format="content_and_artifact",
         description="Search the company's documents (policies, benefits, leave, IT and "
-                    "security rules, travel and expenses, offices). Use a short search query.")]
+                    "security rules, travel and expenses, offices, the annual report with "
+                    "its tables and charts). Use a short search query.")]
 
     if web is not None:
         def search_web(query: str) -> ToolResult:
@@ -90,8 +91,9 @@ def make_tools(
         tools.append(StructuredTool.from_function(
             query_database, response_format="content_and_artifact",
             description="Run ONE read-only SQLite SELECT on the company database: people, "
-                        "departments, headcounts, start dates, office holidays. Match text "
-                        "with LIKE (case-insensitive). The schema:\n\n" + database.schema()))
+                        "departments, headcounts, start dates, office holidays, expense "
+                        "claims and budgets. Use the listed values exactly; match names with "
+                        "LIKE (case-insensitive). The schema:\n\n" + database.schema()))
     return tools
 
 

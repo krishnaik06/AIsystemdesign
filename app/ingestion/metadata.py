@@ -7,6 +7,9 @@
 | title         | loaders.py    | "Travel and Expense Policy"     | citations (DOCX, HTML)      |
 | page          | loaders.py    | 3 (0-based)                     | "Page 4" in citations (PDF) |
 | row           | loaders.py    | 2                               | "Row 2" in citations (CSV)  |
+| content_type  | loaders.py    | "text", "table" or "image"      | filtering, the UI (Sec. 10) |
+| table, figure | loaders.py    | 1                               | "Table 1", "Figure 2" (PDF) |
+| image         | loaders.py    | "report-p2-1.png"               | the UI shows the picture    |
 | section       | chunker.py    | "Leave > Annual leave"          | citations, better retrieval |
 | start_index   | chunker.py    | 1840                            | stable chunk ids            |
 | ingested_at   | pipeline.py   | "2026-12-12"                    | freshness, re-ingest checks |
@@ -18,7 +21,9 @@ from collections.abc import Mapping
 
 
 def source_label(metadata: Mapping) -> str:
-    """A short, human-readable citation: handbook.md — Leave > Annual leave — Page 4."""
+    """A short, human-readable citation: handbook.md — Leave > Annual leave — Page 4.
+
+    Section 10 adds tables and figures: report.pdf — Page 2 — Figure 1."""
     parts = [str(metadata.get("source", "unknown"))]
     if metadata.get("section"):
         parts.append(str(metadata["section"]))
@@ -26,4 +31,8 @@ def source_label(metadata: Mapping) -> str:
         parts.append(f"Page {metadata['page'] + 1}")  # stored 0-based, shown 1-based
     if isinstance(metadata.get("row"), int):
         parts.append(f"Row {metadata['row']}")
+    if isinstance(metadata.get("table"), int):  # Section 10
+        parts.append(f"Table {metadata['table']}")
+    if isinstance(metadata.get("figure"), int):
+        parts.append(f"Figure {metadata['figure']}")
     return " — ".join(parts)

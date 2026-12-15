@@ -16,15 +16,15 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 9 · Agentic RAG"
-BRANCH = "09-agentic-rag"
-PREVIOUS = "08-memory"  # the branch before this one (None: this is the first)
+SECTION = "Section 10 · Multi-modal and multi-source RAG"
+BRANCH = "10-multimodal-rag"
+PREVIOUS = "09-agentic-rag"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .txt .pdf .docx .html .csv\nUI → POST /documents · CLI", False),
-    ("Loaders", "LOADERS registry\n+ clean text", False),
-    ("Chunker", "fixed · recursive\n· markdown", False),
+    ("Files", ".md .pdf .docx .html .csv\n+ .png .jpg (Section 10)", True),
+    ("Loaders", "PDFs: text + tables\n+ images → descriptions", True),
+    ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", True),
     ("Context", "optional: title › section\nor an LLM sentence", False),
     ("Embeddings", "providers/\nembeddings.py", False),
     ("Vector store", "Chroma or Qdrant\nUUID ids", False),
@@ -32,11 +32,28 @@ INGESTION = [
 QUERY = [
     ("Question", "UI → POST /chat/stream\n+ session_id + options", False),
     ("Memory", "summary + latest messages\nwithin the token budget", False),
-    ("Route", "documents · database\n· web · chat", True),
-    ("Search", "documents (Sections 2-4)\nor SQL, or the web", True),
-    ("Grade", "relevant? no → retry,\nthen fall back to the web", True),
-    ("Generator", "rag_answer v3: any source\n→ RagAnswer (JSON)", True),
-    ("Answer", "streamed · quotes checked\n+ where from + the steps", True),
+    ("Route", "router v3: documents (+ reports)\n· database (+ claims, budgets)", True),
+    ("Search", "text, tables and figures\nor SQL over more tables", True),
+    ("Grade", "relevant? no → retry,\nthen fall back to the web", False),
+    ("Generator", "rag_answer v3: any source\n→ RagAnswer (JSON)", False),
+    ("Answer", "streamed · quotes checked\n+ 📊 tables, 🖼️ the picture", True),
+]
+# Section 10: one PDF page becomes three kinds of chunk.
+MULTIMODAL = [
+    ("PDF page", "pdfplumber: where\nevery character is", False),
+    ("Tables", "found by layout →\nMarkdown + caption", True),
+    ("Text", "the page without\nthe tables", True),
+    ("Images", "pypdf → PNG\n(icons skipped)", True),
+    ("Describe", "a vision model writes\nevery label and number", True),
+    ("Chunks", "content_type: text ·\ntable · image", True),
+]
+# Section 10: structured data goes to SQL, not to the vector store.
+MULTISOURCE = [
+    ("CSV files", "data/database/*.csv\nexpense claims, budgets", True),
+    ("Tables", "one per file, types\nfrom the values", True),
+    ("Schema", "+ row counts and every\nvalue of short columns", True),
+    ("sql v2", "uses the values\nexactly", True),
+    ("Read-only run", "the same 4 walls\nas Section 9", False),
 ]
 # Section 9: corrective RAG, when the documents don't have it (GRADE_DOCUMENTS=true).
 CORRECTIVE = [
@@ -57,16 +74,16 @@ AGENT = [
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES: set[str] = {"route", "grade", "retry", "web_search", "database", "agent", "tools"}
+GOLD_NODES: set[str] = {"route", "database"}  # new prompts, a bigger schema
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
     ("Streamlit UI", "ui/streamlit_app.py\n→ ui/client.py (httpx)", False),
     ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", False),
-    ("Routes", "/chat/stream · /documents\n+ /sessions (Section 8)", True),
-    ("Services", "ChatService · SessionService\n→ ConversationMemory", True),
-    ("Graph", "ORCHESTRATION\nworkflow or agent", True),
-    ("Tools", "app/tools/: web search\n· SQLite (read-only)", True),
+    ("Routes", "/chat/stream · /documents\n+ GET /images (Section 10)", True),
+    ("Services", "ChatService · SessionService\n→ ConversationMemory", False),
+    ("Graph", "ORCHESTRATION\nworkflow or agent", False),
+    ("Tools", "app/tools/: web search\n· SQLite + CSV tables", True),
 ]
 
 MODULES = [
@@ -74,6 +91,8 @@ MODULES = [
     ("Providers", "app/providers/", "One factory per service: LLM, embeddings, vector store"),
     ("Vector DBs", "app/providers/vectorstore.py", "Chroma or Qdrant (+ read chunks back, count)"),
     ("Ingestion", "app/ingestion/", "Load → chunk → (context) → store with stable ids"),
+    ("PDFs, images", "app/ingestion/loaders.py", "Tables by layout · images → a vision model"),
+    ("Table chunks", "app/ingestion/chunker.py", "Split between rows, caption + header repeated"),
     ("Context", "app/ingestion/contextual.py", "Contextual chunks: headers or an LLM sentence"),
     ("Transforms", "app/retrieval/query_transform.py", "Rewrite, multi-query, HyDE, decompose"),
     ("Hybrid", "app/retrieval/hybrid.py", "BM25 + vector search, merged with RRF"),
@@ -83,7 +102,7 @@ MODULES = [
     ("Filters", "app/retrieval/filters.py", "One filter dict, translated for each database"),
     ("Prompt files", "prompts/*.yaml", "Every prompt, one file per version (rag_answer v1-v3)"),
     ("Prompt loader", "app/generation/prompts.py", "Reads the YAML files into prompt templates"),
-    ("Generator", "app/generation/generator.py", "Router, chat reply, and the RagAnswer schema"),
+    ("Generator", "app/generation/generator.py", "Every LLM call · + describe_image (vision)"),
     ("Citations", "app/generation/citations.py", "Is each quote really in the passage it cites?"),
     ("Streaming", "app/generation/streaming.py", "Steps + the answer as it is written (CLI, UI)"),
     ("Session store", "app/memory/store.py", "Conversations: memory · sqlite · redis · postgres"),
@@ -94,10 +113,11 @@ MODULES = [
     ("Nodes", "app/graph/nodes.py", "One function per step · + grade, retry, web, database"),
     ("Agent", "app/graph/agent.py", "ReAct: agent ⇄ tools, then generate"),
     ("Web search", "app/tools/web.py", "duckduckgo · tavily → Documents"),
-    ("Database", "app/tools/database.py", "Text-to-SQL, run read-only behind 4 walls"),
+    ("Database", "app/tools/database.py", "Read-only behind 4 walls · + CSV files as tables"),
     ("Agent tools", "app/tools/agent.py", "The 3 sources as LangChain tools (+ artifacts)"),
-    ("Seed data", "data/database/northwind.sql", "People, departments, offices, holidays"),
-    ("New prompts", "prompts/", "router v2 · grade · retry · sql · agent · rag_answer v3"),
+    ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
+    ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
+    ("New prompts", "prompts/", "describe_image v1 · router v3 · sql v2 · agent v2"),
     ("API app", "app/api/main.py", "create_app(): startup, middleware, routes"),
     ("API routes", "app/api/routes/", "chat (JSON + SSE), sessions, documents + jobs, health"),
     ("API schemas", "app/api/schemas.py", "Every request and response body, validated"),
@@ -111,24 +131,23 @@ MODULES = [
     ("UI client", "ui/client.py", "Every call the UI makes: one method per endpoint"),
     ("API client", "scripts/api_client.py", "Streams an answer over HTTP; uploads and polls"),
     ("Experiments", "scripts/compare_*.py", "Retrieval hit rate; prompt versions side by side"),
+    ("GraphRAG", "scripts/graphrag_demo.py", "A knowledge graph, walked hop by hop (concept)"),
 ]
 
 WHATS_DIFFERENT = """
-**Up to Section 8 every company question took the same path: search the documents once,
-answer.** Section 9 lets the graph decide where to look, check what it found, and try
-again.
+**Up to Section 9 a PDF was a stream of words: tables came out as loose numbers, and
+charts were invisible.** Section 10 reads what is on the page, and puts more data where
+it belongs.
 
-- **Four routes:** the router (`prompts/router.v2.yaml`) picks `documents`, `database`
-  (SQL on the company's tables: people, offices, holidays), `web` or `chat`.
-- **Corrective RAG:** a `grade` step keeps only the passages that help. None? A `retry`
-  writes a new query and searches again; still none, it falls back to the web.
-- **Tools** (`app/tools/`): web search (DuckDuckGo or Tavily) and a read-only SQLite
-  database. Each returns Documents, so the same `generate` cites any source.
-- **Workflow or agent:** `ORCHESTRATION=agent` swaps the fixed graph for a ReAct loop:
-  the LLM calls the tools itself, as often as it needs (up to `AGENT_MAX_STEPS`).
-  Switch between them in the sidebar and compare.
-- **Every answer says what happened:** 🧭 lists the route, searches, grades, retries
-  and tool calls, and the SQL that ran.
+- **Tables** (`PDF_PARSER=layout`): pdfplumber finds them by their layout. Each one is
+  stored as a Markdown table with its caption, in its own chunk, split only between rows.
+- **Images** (`IMAGE_DESCRIPTIONS=llm`): a vision model describes every chart, diagram or
+  image file at ingestion. The description is searched; the UI shows the picture itself.
+- **More data, in SQL:** every CSV in `data/database/` becomes a table (expense claims,
+  budgets). The schema now lists each column's values, so the SQL matches them.
+- **Many sources, one answer:** text, tables, figures, SQL rows and web pages all become
+  cited passages. The agent can combine them for a question with several parts.
+- **GraphRAG** is explained, with a small demo: `scripts/graphrag_demo.py`.
 """
 
 
@@ -192,6 +211,18 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Multi-modal ingestion: what is on a PDF page (Section 10)")
+    st.graphviz_chart(pipeline_dot(MULTIMODAL, "INGESTION · PDF_PARSER=layout · "
+                                               "IMAGE_DESCRIPTIONS=llm"), width="stretch")
+    st.caption("All three kinds are embedded and searched alike: a chart is found through "
+               "the words that describe it. Filter by kind with \"Only these passages\".")
+
+    st.markdown("#### More data: CSV files become SQL tables (Section 10)")
+    st.graphviz_chart(pipeline_dot(MULTISOURCE, "THE DATABASE ROUTE · data/database/"),
+                      width="stretch")
+    st.caption("Counting and adding up belong in SQL: one SUM over 300 claims, instead of "
+               "hoping the right 300 rows are among the top 4 chunks.")
 
     st.markdown("#### Corrective RAG: when the documents don't have it (Section 9)")
     st.graphviz_chart(pipeline_dot(CORRECTIVE, "WORKFLOW · GRADE_DOCUMENTS=true"),

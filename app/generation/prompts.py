@@ -103,6 +103,7 @@ GRADE_PROMPT = get_prompt("grade")  # Section 9: corrective RAG
 RETRY_PROMPT = get_prompt("retry")
 SQL_PROMPT = get_prompt("sql")  # Section 9: text-to-SQL
 AGENT_SYSTEM = load_prompt("agent").system  # Section 9: the ReAct agent
+DESCRIBE_IMAGE = load_prompt("describe_image")  # Section 10: images → words (system + human)
 # The answer prompt has several versions: generator.py loads the chosen one
 # (RAG_PROMPT_VERSION in .env).
 

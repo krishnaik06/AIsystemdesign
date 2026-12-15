@@ -28,6 +28,9 @@ SessionStoreName = Literal["memory", "sqlite", "redis", "postgres"]
 # and where the web search goes.
 Orchestration = Literal["workflow", "agent"]
 WebSearchName = Literal["off", "duckduckgo", "tavily"]
+# Section 10: how PDFs are read, and whether images are described by a vision model.
+PdfParser = Literal["text", "layout"]
+ImageDescriptions = Literal["off", "llm"]
 
 
 class Settings(BaseSettings):
@@ -125,6 +128,20 @@ class Settings(BaseSettings):
     sql_database: str = "storage/northwind.db"
     sql_max_rows: int = 50  # a query returns at most this many rows
     agent_max_steps: int = 6  # agent: at most this many rounds of tool calls
+
+    # ---- Multi-modal (Section 10) ----
+    # How PDF pages are read:
+    #   text    Section 2: pypdf's plain text. A table comes out as loose words and numbers
+    #   layout  pdfplumber finds the tables: each becomes a Markdown table, stored as its
+    #           own chunk (never cut mid-row), with its caption
+    pdf_parser: PdfParser = "layout"
+    # Images (charts, diagrams, scans) in PDFs, and .png / .jpg files:
+    #   off     skipped: whatever is only in a picture can't be found
+    #   llm     a vision model describes each image in words; the description is embedded
+    #           and searched like any chunk. One call per image, at ingestion only
+    image_descriptions: ImageDescriptions = "llm"
+    vision_model: str = ""  # the model that reads images. Empty = LLM_MODEL (gpt-4o-mini can)
+    image_dir: str = "storage/images"  # where extracted images are kept, so the UI can show them
 
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":

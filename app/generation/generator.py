@@ -1,11 +1,12 @@
 """Every LLM call in DocuMind: one small function each, built as prompt | llm | parser."""
 
+import base64
 import re
 from typing import Literal
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.json import parse_json_markdown
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.generation.prompts import (
     CHAT_PROMPT,
+    DESCRIBE_IMAGE,
     GRADE_PROMPT,
     RETRY_PROMPT,
     ROUTER_PROMPT,
@@ -168,3 +170,22 @@ def write_sql(llm: BaseChatModel, question: str, schema: str, feedback: str = ""
     reply = chain.invoke({"question": question, "schema": schema, "feedback": feedback})
     fenced = re.search(r"```(?:sql)?\s*(.*?)```", reply, re.DOTALL | re.IGNORECASE)
     return (fenced.group(1) if fenced else reply).strip()
+
+
+# ---------------------------------------------------------------
+# Section 10: multi-modal ingestion
+# ---------------------------------------------------------------
+def describe_image(llm: BaseChatModel, image: bytes, mime: str, context: str) -> str:
+    """A vision model reads the image and writes what it shows. "" = nothing worth keeping.
+
+    The image travels inside the message as a data URL ("data:image/png;base64,...").
+    It is the same chat model API: a message's content can be a LIST of parts,
+    text and images."""
+    url = f"data:{mime};base64,{base64.b64encode(image).decode('ascii')}"
+    message = HumanMessage(content=[
+        {"type": "text", "text": DESCRIBE_IMAGE.human.format(context=context)},
+        {"type": "image_url", "image_url": {"url": url}},
+    ])
+    reply = llm.invoke([SystemMessage(DESCRIBE_IMAGE.system), message])
+    text = reply.content if isinstance(reply.content, str) else str(reply.content)
+    return "" if text.strip().upper().startswith("SKIP") else text.strip()

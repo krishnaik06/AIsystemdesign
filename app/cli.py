@@ -40,11 +40,18 @@ DocuMind command line.
     uv run python -m app.cli ask "Who heads IT, and what's the laptop policy?" --agent --trace
     uv run python -m app.cli db                      # the company database: its tables
     uv run python -m app.cli db "SELECT * FROM offices"
+
+    Section 10: tables and images in PDFs, and more data in the database:
+    uv run python -m app.cli inspect --content-type table      # the tables found in PDFs
+    uv run python -m app.cli ask "Which office's engagement score fell?" --trace  # a chart
+    uv run python -m app.cli ask "Revenue in Europe in Q3?" --content-type table   # tables only
+    uv run python -m app.cli ask "How much did Sales spend on travel?" --trace    # CSV → SQL
 """
 
 import argparse
 import sqlite3
 import sys
+from collections import Counter
 
 from app.config import ROOT, get_settings
 from app.generation.prompts import PROMPT_DIR, load_prompt, versions
@@ -58,6 +65,8 @@ from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
 from app.providers.vectorstore import clear_vector_store, get_vector_store, stored_metadatas
 from app.tools.database import SqlDatabase, UnsafeQuery
+
+CONTENT_TYPES = ["text", "table", "image"]  # Section 10
 
 
 def format_citations(citations: list[dict]) -> str:
@@ -80,17 +89,26 @@ def format_sources(documents) -> str:
 def cmd_ingest(path: str) -> None:
     settings = get_settings()
     vector_store = get_vector_store(settings, get_embeddings(settings))
+    if settings.image_descriptions == "llm":
+        print("🖼️  Describing images with a vision model: one call per image (Section 10)")
     count = ingest(path, vector_store, settings)
     print(f"✅ Stored {count} chunks from {path} (strategy: {settings.chunk_strategy}"
-          f", context: {settings.contextual_chunks})")
+          f", context: {settings.contextual_chunks}, PDFs: {settings.pdf_parser}"
+          f", images: {settings.image_descriptions})")
 
 
-def cmd_inspect(path: str, limit: int = 5) -> None:
-    """Show how files are chunked, WITHOUT embedding anything (free, no API key)."""
+def cmd_inspect(path: str, limit: int = 5, content_type: str | None = None) -> None:
+    """Show how files are chunked, WITHOUT embedding anything (free, no API key).
+
+    Images are not described here (that costs a call each): see them after `ingest`."""
     settings = get_settings()
     chunks = chunk_path(path, settings)
-    print(f"{len(chunks)} chunks · strategy {settings.chunk_strategy} · size {settings.chunk_size}"
-          f" · overlap {settings.chunk_overlap}\n")
+    kinds = Counter(c.metadata.get("content_type", "text") for c in chunks)
+    if content_type:  # Section 10: e.g. only the tables
+        chunks = [c for c in chunks if c.metadata.get("content_type", "text") == content_type]
+    print(f"{sum(kinds.values())} chunks ({', '.join(f'{n} {k}' for k, n in kinds.items())})"
+          f" · strategy {settings.chunk_strategy} · size {settings.chunk_size}"
+          f" · overlap {settings.chunk_overlap} · PDFs: {settings.pdf_parser}\n")
     for chunk in chunks[:limit]:
         print(f"── {source_label(chunk.metadata)}  ({len(chunk.page_content)} chars)")
         print(chunk.page_content[:300].strip(), "\n")
@@ -229,7 +247,7 @@ def cmd_db(sql: str | None, rebuild: bool) -> None:
         sys.exit("❌ SQL_DATABASE is empty in .env: there is no database route.")
     database.ensure(rebuild)
     if rebuild:
-        print(f"🔁 Rebuilt {database.path} from data/database/northwind.sql")
+        print(f"🔁 Rebuilt {database.path} from data/database/ (northwind.sql + CSV files)")
     if sql is None:
         print(f"── {database.path} (read-only for the chatbot)\n")
         print(database.schema())
@@ -292,18 +310,22 @@ def cmd_serve(host: str, port: int, reload: bool) -> None:
 
 
 def filters_from(args) -> dict:
-    """--source / --file-type flags → the neutral filter dict used by the graph."""
+    """--source / --file-type / --content-type flags → the neutral filter dict of the graph."""
     filters = {}
     if args.source:
         filters["source"] = args.source
     if args.file_type:
         filters["file_type"] = args.file_type
+    if args.content_type:  # Section 10
+        filters["content_type"] = args.content_type
     return filters
 
 
 def add_filter_flags(parser) -> None:
     parser.add_argument("--source", nargs="+", help="search only these files")
     parser.add_argument("--file-type", nargs="+", help="search only these types, e.g. pdf docx")
+    parser.add_argument("--content-type", nargs="+", choices=CONTENT_TYPES,
+                        help="search only text, tables or image descriptions (Section 10)")
 
 
 def add_retrieval_flags(parser) -> None:
@@ -344,6 +366,8 @@ def main() -> None:
     inspect_parser = commands.add_parser("inspect", help="show the chunks, without storing")
     inspect_parser.add_argument("path", nargs="?", default=str(ROOT / "data" / "sample"))
     inspect_parser.add_argument("-n", "--limit", type=int, default=5, help="chunks to print")
+    inspect_parser.add_argument("--content-type", choices=CONTENT_TYPES,
+                                help="print only these chunks, e.g. table (Section 10)")
     ask_parser = commands.add_parser("ask", help="ask one question")
     ask_parser.add_argument("question")
     add_filter_flags(ask_parser)
@@ -357,7 +381,7 @@ def main() -> None:
     db_parser = commands.add_parser("db", help="the company database (Section 9)")
     db_parser.add_argument("sql", nargs="?", help="a SELECT to run (default: show the tables)")
     db_parser.add_argument("--rebuild", action="store_true",
-                           help="recreate it from data/database/northwind.sql")
+                           help="recreate it from data/database/ (northwind.sql + CSVs)")
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
@@ -373,7 +397,7 @@ def main() -> None:
     if args.command == "ingest":
         cmd_ingest(args.path)
     elif args.command == "inspect":
-        cmd_inspect(args.path, args.limit)
+        cmd_inspect(args.path, args.limit, args.content_type)
     elif args.command == "ask":
         graph = create_graph(settings_from(args))
         cmd_ask(args.question, graph, filters=filters_from(args), trace=args.trace)

@@ -31,6 +31,7 @@ def test_loader_reads_every_sample_file():
         "northwind_it_security_policy.md",
         "northwind_offices.csv",
         "northwind_travel_expense_policy.docx",
+        "northwind_annual_report_2026.pdf",  # Section 10
     }
 
 
@@ -42,7 +43,8 @@ def test_chunks_respect_size_and_keep_metadata():
 
 
 def test_ingest_twice_does_not_duplicate(tmp_path):
-    settings = Settings(_env_file=None, chroma_path=str(tmp_path / "chroma"))
+    settings = Settings(_env_file=None, chroma_path=str(tmp_path / "chroma"),
+                        image_descriptions="off")
     store = get_vector_store(settings, FAKE_EMBEDDINGS)
 
     first = ingest(SAMPLE, store, settings)

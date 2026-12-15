@@ -111,7 +111,7 @@ def test_chat_returns_the_answer_with_checked_citations_and_sources(api_settings
     assert body["sources"] == [{"number": 1, "source": "handbook.md", "section": "Leave",
                                 "label": "handbook.md — Leave", "page": None,
                                 "text": LEAVE, "relevance": None, "origin": "documents",
-                                "url": None}]
+                                "url": None, "content_type": "text", "image": None}]
 
 
 def test_small_talk_has_no_sources(api_settings):
@@ -313,7 +313,7 @@ def test_the_module_app_has_every_endpoint():
     # importing app.api.main builds the app but not the services: no API key needed
     assert set(module_app.openapi()["paths"]) == {
         "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}",
-        "/info", "/sessions", "/sessions/{session_id}"}
+        "/info", "/sessions", "/sessions/{session_id}", "/images/{name}"}
 
 
 def test_docs_example_body_has_no_filters(api_settings):

@@ -18,7 +18,9 @@ Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
 import base64
+import contextlib
 import html
+import re
 import sys
 import time
 from pathlib import Path
@@ -70,6 +72,8 @@ RETRIEVAL_FIELDS = ("retrieval_mode", "reranker", "query_transform")
 ROUTE_LABEL = {"documents": "📄 the documents", "database": "🗄️ the company database",
                "web": "🌐 the web", "chat": "💬 answered directly", "agent": "🤖 the agent"}
 ORIGIN_ICON = {"documents": "📄", "database": "🗄️", "web": "🌐"}
+CONTENT_ICON = {"table": "📊", "image": "🖼️"}  # Section 10: what kind of passage it is
+CONTENT_TYPES = {"text": "Text", "table": "Tables", "image": "Images"}
 
 
 def next_step(node: str, step: dict) -> str:
@@ -131,7 +135,21 @@ def source_line(source: dict) -> str:
     relevance = source.get("relevance")  # the reranker's score (Section 4)
     score = f" · relevance {relevance:g}" if relevance is not None else ""
     icon = ORIGIN_ICON.get(source.get("origin", "documents"), "")  # Section 9
+    icon = CONTENT_ICON.get(source.get("content_type", "text"), icon)  # Section 10
     return f"[{source['number']}] {icon} {source['label']}{score}"
+
+
+def show_source(source: dict) -> None:
+    """One retrieved passage. Section 10: tables as tables, images as the picture itself."""
+    st.caption(source_line(source))
+    if source.get("content_type") == "image" and source.get("image"):
+        # The picture may be gone (storage cleared): the description below still shows.
+        with contextlib.suppress(api.ApiError):
+            st.image(get_client().image(source["image"]), width=420)
+    if source.get("content_type") == "table":
+        st.markdown(source["text"][:2000])  # the Markdown table, rendered
+    else:  # "# Benefits FAQ" would render as a huge heading: show it as a plain line
+        st.caption(re.sub(r"^#+\s*", "", source["text"][:500], flags=re.MULTILINE))
 
 
 def show_user(content: str) -> None:
@@ -185,7 +203,7 @@ def assistant_body(message: dict) -> None:
                  if message.get("answerable", True) else "What was searched")
         with st.expander(label):
             for source in sources:
-                st.caption(f"{source_line(source)}\n\n{source['text'][:500]}")
+                show_source(source)
 
 
 def show_assistant(message: dict) -> None:
@@ -320,6 +338,9 @@ with st.sidebar:
 
     # Metadata filter: search only the chosen files (none chosen = search everything)
     search_in = st.multiselect("Search only in", files, placeholder="All documents")
+    # Section 10: only one kind of passage, e.g. only tables
+    content_in = st.multiselect("Only these passages", list(CONTENT_TYPES),
+                                format_func=CONTENT_TYPES.get, placeholder="Text, tables, images")
 
     with st.expander("Settings"):
         server = info["settings"]
@@ -415,7 +436,9 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
         "message": question,
         # Section 8: no history. The server has the conversation and adds this turn to it.
         "session_id": st.session_state.session_id,
-        "filters": {"source": search_in} if search_in else None,  # only these files
+        # only these files, only these kinds of passage (empty: everything)
+        "filters": {key: value for key, value in
+                    (("source", search_in), ("content_type", content_in)) if value} or None,
         "options": options,  # the retrieval settings picked in the sidebar
     }
     st.session_state.messages.append({"role": "user", "content": question})

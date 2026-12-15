@@ -9,10 +9,10 @@ from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
-from app.config import Settings
+from app.config import ROOT, Settings
 from app.ingestion.chunker import split_documents
 from app.ingestion.contextual import add_headers, add_llm_context
-from app.ingestion.loaders import load_path
+from app.ingestion.loaders import LoadOptions, load_path
 
 
 def chunk_id(chunk: Document) -> str:
@@ -23,15 +23,39 @@ def chunk_id(chunk: Document) -> str:
     Written as a UUID, the id format every vector database accepts (Qdrant requires it).
     """
     meta = chunk.metadata
-    where = [meta.get(key, "") for key in ("source", "page", "row", "section", "start_index")]
+    where = [meta.get(key, "") for key in ("source", "page", "row", "section", "table", "figure",
+                                           "start_index")]
     key = "|".join([*map(str, where), chunk.page_content])
     return str(uuid.UUID(hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]))
 
 
+def load_options(settings: Settings, llm: BaseChatModel | None = None,
+                 describe_images: bool = True) -> LoadOptions:
+    """Section 10: PDF_PARSER and IMAGE_DESCRIPTIONS → how the loaders read PDFs and images."""
+    if not describe_images or settings.image_descriptions == "off":
+        return LoadOptions(settings.pdf_parser, None, ROOT / settings.image_dir)
+    from app.generation.generator import describe_image
+    from app.providers.llm import get_llm
+
+    # VISION_MODEL set: that model. Otherwise the LLM we were given (tests: a fake).
+    vision = None if settings.vision_model else llm
+
+    def describe(image: bytes, mime: str, context: str) -> str:
+        nonlocal vision
+        if vision is None:  # made at the first image: no images, no model needed
+            vision = get_llm(settings, settings.vision_model or None)
+        return describe_image(vision, image, mime, context)
+
+    return LoadOptions(settings.pdf_parser, describe, ROOT / settings.image_dir)
+
+
 def chunk_path(path: str | Path, settings: Settings) -> list[Document]:
-    """Load and chunk, without storing. Handy for inspecting and comparing strategies."""
+    """Load and chunk, without storing. Handy for inspecting and comparing strategies.
+
+    Free: images are not described here (that needs a vision model call per image)."""
+    documents = load_path(path, load_options(settings, describe_images=False))
     return split_documents(
-        load_path(path), settings.chunk_size, settings.chunk_overlap, settings.chunk_strategy
+        documents, settings.chunk_size, settings.chunk_overlap, settings.chunk_strategy
     )
 
 
@@ -52,7 +76,7 @@ def add_context(chunks: list[Document], documents: list[Document], settings: Set
 def ingest(path: str | Path, vector_store: VectorStore, settings: Settings,
            llm: BaseChatModel | None = None) -> int:
     """Load, chunk and store everything at `path`. Returns the number of chunks stored."""
-    documents = load_path(path)
+    documents = load_path(path, load_options(settings, llm))
     chunks = split_documents(
         documents, settings.chunk_size, settings.chunk_overlap, settings.chunk_strategy
     )

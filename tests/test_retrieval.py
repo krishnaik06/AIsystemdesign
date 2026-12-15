@@ -41,7 +41,7 @@ def doc(text: str, source: str = "a.md", **meta) -> Document:
 
 @pytest.fixture(scope="module")
 def sample_store() -> InMemoryVectorStore:
-    settings = Settings(_env_file=None, openai_api_key="sk-test")
+    settings = Settings(_env_file=None, openai_api_key="sk-test", image_descriptions="off")
     store = InMemoryVectorStore(EMBEDDINGS)
     ingest(SAMPLE, store, settings)
     return store

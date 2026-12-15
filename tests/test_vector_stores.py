@@ -63,7 +63,7 @@ def test_chunk_ids_are_uuids_so_every_database_accepts_them():
 # Same behaviour on every database
 # ---------------------------------------------------------------
 def test_ingest_twice_does_not_duplicate(store):
-    settings = Settings(_env_file=None)
+    settings = Settings(_env_file=None, image_descriptions="off")
     first = ingest(SAMPLE, store, settings)
     ingest(SAMPLE, store, settings)
 
@@ -72,7 +72,7 @@ def test_ingest_twice_does_not_duplicate(store):
 
 
 def test_filter_by_one_file(store):
-    ingest(SAMPLE, store, Settings(_env_file=None))
+    ingest(SAMPLE, store, Settings(_env_file=None, image_descriptions="off"))
     retriever = get_retriever(store, top_k=10)
 
     found = retrieve(retriever, "Is there parking?", {"source": "northwind_offices.csv"})
@@ -82,7 +82,7 @@ def test_filter_by_one_file(store):
 
 
 def test_filter_by_several_values_and_keys(store):
-    ingest(SAMPLE, store, Settings(_env_file=None))
+    ingest(SAMPLE, store, Settings(_env_file=None, image_descriptions="off"))
     retriever = get_retriever(store, top_k=20)
 
     any_of = retrieve(retriever, "policy", {"file_type": ["docx", "html"]})
@@ -93,12 +93,12 @@ def test_filter_by_several_values_and_keys(store):
 
 
 def test_no_filter_searches_everything(store):
-    ingest(SAMPLE, store, Settings(_env_file=None))
+    ingest(SAMPLE, store, Settings(_env_file=None, image_descriptions="off"))
     assert len(sources(retrieve(get_retriever(store, top_k=40), "anything"))) > 1
 
 
 def test_clear_empties_the_store_and_keeps_it_usable(store):
-    settings = Settings(_env_file=None)
+    settings = Settings(_env_file=None, image_descriptions="off")
     count = ingest(SAMPLE, store, settings)
 
     clear_vector_store(store)
@@ -108,7 +108,7 @@ def test_clear_empties_the_store_and_keeps_it_usable(store):
 
 
 def test_the_graph_passes_filters_to_the_search(store):
-    ingest(SAMPLE, store, Settings(_env_file=None))
+    ingest(SAMPLE, store, Settings(_env_file=None, image_descriptions="off"))
     llm = FakeListChatModel(responses=["documents", "Anna Schmidt [1]."])
     graph = build_graph(llm, get_retriever(store, top_k=4))
 

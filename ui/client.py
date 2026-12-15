@@ -81,6 +81,10 @@ class DocuMindClient:
         """GET /jobs/{id}: queued → running → done (or failed)."""
         return self._call("GET", f"/jobs/{job_id}").json()
 
+    def image(self, name: str) -> bytes:
+        """GET /images/{name}: a picture taken from a document (Section 10), as PNG bytes."""
+        return self._call("GET", f"/images/{name}").content
+
     # ---- conversations (Section 8): kept by the server ----
     def create_session(self, title: str = "") -> dict:
         """POST /sessions: a new conversation → {"id", "title", ...}."""

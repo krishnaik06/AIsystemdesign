@@ -148,7 +148,9 @@ class ChatService:
                 label=source_label(meta), section=meta.get("section"),
                 page=page + 1 if isinstance(page, int) else None,
                 text=doc.page_content, relevance=float(score) if score is not None else None,
-                origin=origin, url=meta.get("source") if origin == "web" else None))
+                origin=origin, url=meta.get("source") if origin == "web" else None,
+                content_type=meta.get("content_type", "text"),  # Section 10
+                image=meta.get("image")))
         return ChatResponse(
             answer=result.get("answer", ""),
             route=result.get("route", "documents"),
@@ -330,6 +332,14 @@ class DocumentService:
         """Delete every chunk. (The uploaded files stay in upload_dir.)"""
         clear_vector_store(self.vector_store)
 
+    def image_path(self, name: str) -> Path:
+        """Section 10: a picture taken from a document at ingestion (IMAGE_DIR)."""
+        image_dir = (ROOT / self.settings.image_dir).resolve()
+        path = (image_dir / Path(name).name).resolve()  # .name: never outside image_dir
+        if path.suffix.lower() != ".png" or not path.is_file() or path.parent != image_dir:
+            raise ApiError(404, "image_not_found", f"No image named {name}.")
+        return path
+
 
 # ---------------------------------------------------------------
 # Wiring: providers → services, once, at startup
@@ -404,6 +414,9 @@ def server_info(services: Services, version: str) -> ServerInfo:
             "corrective": f"grade passages · {s.max_retries} retry · then the web"
                           if s.web_search != "off" else f"grade passages · {s.max_retries} retry",
             "agent_max_steps": str(s.agent_max_steps),
+            "pdf_parser": s.pdf_parser,  # Section 10
+            "image_descriptions": s.image_descriptions + (
+                f" ({s.vision_model or s.llm_model})" if s.image_descriptions == "llm" else ""),
         },
         defaults=services.chat.defaults,
         choices={

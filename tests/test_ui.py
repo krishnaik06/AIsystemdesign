@@ -214,7 +214,8 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 6  # ingestion, question, corrective, agent, UI ↔ API, the graph
+    assert len(charts) == 8  # ingestion, question, multi-modal, CSV → SQL, corrective, agent,
+    #                          UI ↔ API, the graph
     assert not at.chat_input  # the chat is hidden in this view
 
 
@@ -370,3 +371,62 @@ def test_the_sidebar_switches_to_the_agent(ui_for, ui_settings):
 
     assert "From the agent graph." in page_text(app)
     assert built == [{"orchestration": "agent"}]
+
+
+# ---------------------------------------------------------------
+# Section 10: tables shown as tables, figures as pictures, and a filter by kind
+# ---------------------------------------------------------------
+def report_store(image_dir) -> InMemoryVectorStore:
+    from PIL import Image
+
+    image_dir.mkdir(parents=True)
+    Image.new("RGB", (200, 120), "steelblue").save(image_dir / "r-p2-1.png")
+    store = InMemoryVectorStore(DeterministicFakeEmbedding(size=8))
+    store.add_texts(
+        ["Table 1: Revenue\n\n| Region | Total |\n| --- | --- |\n| Europe | 4,990 |",
+         "Figure 1 (page 2): a pie chart. Enterprise 52%."],
+        metadatas=[{"source": "r.pdf", "page": 0, "table": 1, "content_type": "table"},
+                   {"source": "r.pdf", "page": 1, "figure": 1, "content_type": "image",
+                    "image": "r-p2-1.png"}])
+    return store
+
+
+def test_tables_and_figures_are_shown_as_what_they_are(ui_for, ui_settings, tmp_path):
+    settings = ui_settings.model_copy(update={"image_dir": str(tmp_path / "images")})
+    store = report_store(tmp_path / "images")
+    reply = json.dumps({"answerable": True, "answer": "Europe: 4,990 [1].", "citations": []})
+    graph = build_graph(FakeListChatModel(responses=["documents", reply]),
+                        get_retriever(store, top_k=2))
+    app = ui_for(services_for(settings, [], store=store, graph=graph)).run()
+    app.chat_input[0].set_value("Revenue in Europe?").run()
+
+    assert not app.exception
+    captions = " ".join(c.value for c in app.caption)
+    assert "📊 r.pdf — Page 1 — Table 1" in captions
+    assert "🖼️ r.pdf — Page 2 — Figure 1" in captions
+    assert "| Europe | 4,990 |" in page_text(app)  # rendered as a Markdown table
+    assert len(app.get("image")) == 1  # the chart itself, fetched from GET /images
+
+
+def test_only_tables_sends_a_content_type_filter(ui_for, ui_settings, tmp_path):
+    store = report_store(tmp_path / "images")
+    seen = []
+
+    class Recording:
+        def invoke(self, state, *args, **kwargs):
+            seen.append(state.get("filters"))
+            return {"answer": "ok", "route": "documents", "documents": []}
+
+        def stream(self, state, *args, **kwargs):
+            seen.append(state.get("filters"))
+            yield "values", {"answer": "ok", "route": "documents", "documents": []}
+
+        def get_graph(self):
+            return build_graph(FakeListChatModel(responses=["x"]),
+                               get_retriever(store, top_k=1)).get_graph()
+
+    app = ui_for(services_for(ui_settings, [], store=store, graph=Recording())).run()
+    kinds = next(m for m in app.sidebar.multiselect if m.label == "Only these passages")
+    kinds.set_value(["table"]).run()
+    app.chat_input[0].set_value("Revenue?").run()
+    assert seen and seen[-1] == {"content_type": ["table"]}

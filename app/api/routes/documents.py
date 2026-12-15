@@ -3,6 +3,7 @@ POST /documents        upload files; ingestion runs in the background → 202 + 
 GET  /jobs/{job_id}    poll the job: queued → running → done (or failed)
 GET  /documents        what's in the knowledge base
 DELETE /documents      empty the knowledge base (Section 7: the UI's "Clear" button)
+GET  /images/{name}    a picture taken from a document (Section 10), shown next to its answer
 
 Ingesting can take minutes (many pages, CONTEXTUAL_CHUNKS=llm). A request that long
 hits client and proxy timeouts, so the upload answers at once with 202 Accepted and a
@@ -13,6 +14,7 @@ job id, and the client polls. Chat streams (seconds, one answer); upload polls
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Response, UploadFile
+from fastapi.responses import FileResponse
 
 from app.api.deps import DocumentServiceDep
 from app.api.schemas import DocumentList, ErrorResponse, Job
@@ -57,3 +59,10 @@ def clear_documents(service: DocumentServiceDep) -> Response:
     """Delete every chunk from the vector store. 204: done, nothing to send back."""
     service.clear()
     return Response(status_code=204)
+
+
+@router.get("/images/{name}", response_class=FileResponse,
+            responses={404: {"model": ErrorResponse}})
+def get_image(name: str, service: DocumentServiceDep) -> FileResponse:
+    """Section 10: an image a source points to (SourceOut.image), as a PNG."""
+    return FileResponse(service.image_path(name), media_type="image/png")

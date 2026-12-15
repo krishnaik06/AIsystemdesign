@@ -35,6 +35,9 @@ class Filters(BaseModel):
 
     source: list[str] | None = Field(None, examples=[["northwind_employee_handbook.md"]])
     file_type: list[str] | None = Field(None, examples=[["md"]])
+    # Section 10: only tables, only image descriptions, or only plain text
+    content_type: list[Literal["text", "table", "image"]] | None = Field(
+        None, examples=[["table"]])
 
     def as_dict(self) -> dict:
         """The neutral filter dict the graph understands (app/retrieval/filters.py)."""
@@ -108,6 +111,10 @@ class SourceOut(BaseModel):
     origin: Literal["documents", "web", "database"] = Field(
         "documents", description="Section 9: where the passage came from")
     url: str | None = Field(None, description="Web pages: the page's address")
+    content_type: Literal["text", "table", "image"] = Field(
+        "text", description="Section 10: a passage of text, a table, or an image's description")
+    image: str | None = Field(None, description="Images: the file name. Fetch the picture "
+                                                "from GET /images/{image}")
 
 
 class ChatResponse(BaseModel):

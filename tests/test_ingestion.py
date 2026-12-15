@@ -40,7 +40,7 @@ def test_docx_keeps_headings_lists_and_tables(tmp_path):
     assert "| City | Cap |\n| --- | --- |\n| London | 280 |" in text
     assert "- Minibar items" in text
     assert text.index("Caps per night.") < text.index("| London |")  # reading order kept
-    assert loaded.metadata == {"source": "policy.docx", "file_type": "docx",
+    assert loaded.metadata == {"source": "policy.docx", "file_type": "docx", "content_type": "text",
                                "title": "Travel Policy"}
 
 
@@ -67,19 +67,20 @@ def test_csv_gives_one_document_per_row(tmp_path):
 
     assert [d.page_content for d in rows] == ["office: Berlin\nmanager: Anna",
                                               "office: London\nmanager: James"]
-    assert rows[1].metadata == {"source": "offices.csv", "file_type": "csv", "row": 2}
+    assert rows[1].metadata == {"source": "offices.csv", "file_type": "csv",
+                                "content_type": "text", "row": 2}
 
 
 def test_unsupported_file_type_fails_loudly(tmp_path):
-    path = tmp_path / "image.png"
-    path.write_bytes(b"\x89PNG")
+    path = tmp_path / "slides.pptx"
+    path.write_bytes(b"PK")
     with pytest.raises(ValueError, match="Unsupported file type"):
         load_file(path)
 
 
 def test_every_supported_format_is_in_the_sample_folder():
     suffixes = {p.suffix for p in SAMPLE.iterdir()}
-    assert {".md", ".docx", ".html", ".csv"} <= suffixes <= SUPPORTED
+    assert {".md", ".docx", ".html", ".csv", ".pdf"} <= suffixes <= SUPPORTED
 
 
 # ---------------------------------------------------------------
@@ -148,14 +149,15 @@ def test_same_text_in_different_sections_gets_different_ids():
 
 
 def test_ingest_stores_rich_metadata(tmp_path):
-    settings = Settings(_env_file=None, chroma_path=str(tmp_path / "chroma"))
+    settings = Settings(_env_file=None, chroma_path=str(tmp_path / "chroma"),
+                        image_descriptions="off")
     store = get_vector_store(settings, DeterministicFakeEmbedding(size=32))
 
     count = ingest(SAMPLE, store, settings)
 
     metadatas = store.get(include=["metadatas"])["metadatas"]
     assert len(metadatas) == count
-    assert {m["file_type"] for m in metadatas} == {"md", "docx", "html", "csv"}
+    assert {m["file_type"] for m in metadatas} == {"md", "docx", "html", "csv", "pdf"}
     assert all("ingested_at" in m for m in metadatas)
     assert any(m.get("section") == "Health insurance" for m in metadatas)
     assert any(m.get("row") == 3 for m in metadatas)
