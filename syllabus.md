@@ -6,7 +6,7 @@
 
 **Estimated length:** about 22–26 hours of video (roughly 35% theory, 65% hands-on).
 
-**Tech stack:** Python · OpenAI API (chat + embeddings) · **LangChain** (loaders, splitters, prompts, vector stores) · **LangGraph** (the RAG flow as a graph, later agents) · Chroma → Qdrant · FastAPI · Streamlit · Redis/Postgres · Docker.
+**Tech stack:** Python · OpenAI API (chat + embeddings) · **LangChain** (loaders, splitters, prompts, vector stores) · **LangGraph** (the RAG flow as a graph, later agents) · Chroma → Qdrant · FastAPI · Streamlit · Redis/Postgres · Docker · **Google Cloud** (`gcloud` CLI) for deployment and every cloud service.
 
 ---
 
@@ -209,11 +209,12 @@ v0.4:   START → route ─┬─► chat
 - 🛠️ Structured logging and request IDs.
 - 🛠️ Tracing with Langfuse/LangSmith or OpenTelemetry: see every retrieval and prompt.
 - 🛠️ Metrics dashboards (Prometheus + Grafana): latency p95, tokens, cost, error rate.
+- 🛠️ On Google Cloud: logs and traces in Cloud Logging and Cloud Trace (OpenTelemetry), alerts in Cloud Monitoring.
 - 🛠️ A user-feedback (👍/👎) loop stored for later evals.
 
 ### Section 17: Scalable ingestion with background workers
 - 🎓 Why uploads shouldn't block the API, and how queues work.
-- 🛠️ Celery/RQ + Redis workers in `workers/`, with job status tracking.
+- 🛠️ Celery/RQ + Redis workers in `workers/`, with job status tracking. On Google Cloud they run as Cloud Run services or jobs, with Memorystore for Redis.
 - 🛠️ Incremental updates, deletes and re-indexing strategies.
 
 ### Section 18: Reliability and resilience
@@ -223,8 +224,8 @@ v0.4:   START → route ─┬─► chat
 
 ### Section 19: Containerization and deployment
 - 🛠️ Dockerfiles (multi-stage) and `docker-compose` for the API, worker, Qdrant, Redis, Postgres and UI.
-- 🛠️ CI/CD with GitHub Actions: lint → test → eval → build → deploy.
-- 🛠️ Deploy to the cloud (AWS ECS or GCP Cloud Run), with secrets management.
+- 🛠️ CI/CD with GitHub Actions: lint → test → eval → build → deploy (to Google Cloud, with Workload Identity Federation instead of stored keys).
+- 🛠️ Deploy to **Google Cloud** with the `gcloud` CLI: images in Artifact Registry, the API, worker and UI on Cloud Run, secrets in Secret Manager, Postgres on Cloud SQL, Redis on Memorystore.
 - 🎓 Kubernetes and autoscaling concepts. Self-hosted vs API models (vLLM, GPUs).
 - 🏷️ Tag `v1.0`: production-ready DocuMind 🚀
 
