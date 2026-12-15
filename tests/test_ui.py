@@ -214,8 +214,8 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 10  # ingestion, question, evaluation, tenancy, multi-modal, CSV → SQL,
-    #                          corrective, agent, UI ↔ API, the graph
+    assert len(charts) == 11  # ingestion, question, testing, evaluation, tenancy,
+    #                          multi-modal, CSV → SQL, corrective, agent, UI ↔ API, the graph
     assert not at.chat_input  # the chat is hidden in this view
 
 

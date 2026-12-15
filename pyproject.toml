@@ -44,13 +44,33 @@ postgres = [
 [dependency-groups]
 dev = [
     "fakeredis>=2.26",  # Section 8: test the Redis session store without a Redis server
+    "hypothesis>=6.100",  # Section 13: property-based tests
     "pytest>=9.2.0",
+    "pytest-cov>=6.0",  # Section 13: coverage (pytest --cov)
     "ruff>=0.17.7",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Section 13: the layers (tests/conftest.py). A misspelt marker is an error, not a new marker.
+addopts = "--strict-markers"
+markers = [
+    "integration: needs Docker services (pytest --integration)",
+    "live: calls OpenAI, costs money (pytest --live)",
+]
+# Qdrant only WARNS when its server and client versions don't fit: make that a failure.
+filterwarnings = ["error:Qdrant client version:UserWarning"]
+
+# Section 13: `pytest --cov` measures which lines the unit tests run. CI fails below the
+# floor, so coverage can't quietly drop. (A floor, not a goal: 100% covered ≠ well tested.)
+[tool.coverage.run]
+source = ["app", "evals"]
+
+[tool.coverage.report]
+fail_under = 85
+skip_covered = true
+show_missing = true
 
 [tool.ruff]
 line-length = 100

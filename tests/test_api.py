@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models import FakeListChatModel
-from langchain_core.retrievers import BaseRetriever
 from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import SecretStr
 
@@ -25,19 +24,15 @@ from app.api.services import ChatService, DocumentService, Services, build_servi
 from app.generation.prompts import versions
 from app.graph.builder import build_graph
 from app.retrieval import reranker
+from tests.fakes import FixedRetriever, passages
+from tests.fakes import answer_json as as_json
 
 LEAVE = "Every full-time employee receives 24 days of paid leave per calendar year."
 HANDBOOK = "# Leave\n\n## Annual leave\n\n" + LEAVE + "\n"
 
 
-def as_json(answer: str, *citations: tuple[int, str], answerable: bool = True) -> str:
-    return json.dumps({"answerable": answerable, "answer": answer,
-                       "citations": [{"passage": n, "quote": q} for n, q in citations]})
-
-
-class FixedRetriever(BaseRetriever):
-    def _get_relevant_documents(self, query, *, run_manager):
-        return [Document(LEAVE, metadata={"source": "handbook.md", "section": "Leave"})]
+def leave_retriever() -> FixedRetriever:
+    return FixedRetriever(documents=passages(LEAVE))
 
 
 @pytest.fixture
@@ -50,7 +45,7 @@ def make_client(settings, replies, *, graph=None, store=None, memory=None) -> Te
     """An app whose LLM answers with `replies`, in order."""
     llm = FakeListChatModel(responses=replies)
     store = store or InMemoryVectorStore(DeterministicFakeEmbedding(size=32))
-    graph = graph or build_graph(llm, FixedRetriever())
+    graph = graph or build_graph(llm, leave_retriever())
     services = Services(settings, ChatService(graph, memory=memory),
                         DocumentService(store, settings, llm))
     # raise_server_exceptions=False: see the 500 response a client would get, not the crash
@@ -383,11 +378,11 @@ def options_client(settings, built: list, *, fails: bool = False) -> TestClient:
             raise RuntimeError("The cross-encoder needs: uv sync --extra rerank")
         built.append(overrides)
         return build_graph(FakeListChatModel(responses=["chat", "Built for you."]),
-                           FixedRetriever())
+                           leave_retriever())
 
     llm = FakeListChatModel(responses=["chat", "Default graph."])
     defaults = ChatOptions(reranker="none", query_transform="rewrite")
-    chat = ChatService(build_graph(llm, FixedRetriever()), make_graph, defaults)
+    chat = ChatService(build_graph(llm, leave_retriever()), make_graph, defaults)
     store = InMemoryVectorStore(DeterministicFakeEmbedding(size=32))
     services = Services(settings, chat, DocumentService(store, settings, llm))
     return TestClient(create_app(services), raise_server_exceptions=False)
@@ -437,7 +432,7 @@ class SpyGraph:
     def __init__(self):
         self.states = []
         self.get_graph = build_graph(FakeListChatModel(responses=["x"]),
-                                     FixedRetriever()).get_graph
+                                     leave_retriever()).get_graph
 
     def invoke(self, state):
         self.states.append(state)

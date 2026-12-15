@@ -9,7 +9,6 @@ import json
 import pytest
 from langchain_core.documents import Document
 from langchain_core.language_models import FakeListChatModel
-from langchain_core.retrievers import BaseRetriever
 
 from app.config import ROOT, Settings
 from app.graph.builder import build_graph
@@ -29,6 +28,7 @@ from evals.metrics import (
 )
 from evals.ragas_eval import to_samples
 from evals.synthetic import draft_questions
+from tests.fakes import FixedRetriever
 
 
 def example(**fields) -> Example:
@@ -185,13 +185,6 @@ def test_a_correct_refusal_is_not_judged_and_a_bad_judge_reply_is_a_note():
 # ---------------------------------------------------------------
 # The runner
 # ---------------------------------------------------------------
-class FixedRetriever(BaseRetriever):
-    documents: list[Document] = []
-
-    def _get_relevant_documents(self, query, *, run_manager):
-        return self.documents
-
-
 class LastFirst:
     """A reranker that keeps only the LAST candidate: candidates ≠ contexts."""
 

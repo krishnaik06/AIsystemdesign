@@ -16,9 +16,9 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 12 · Evaluation"
-BRANCH = "12-evaluation"
-PREVIOUS = "11-multi-tenant"  # the branch before this one (None: this is the first)
+SECTION = "Section 13 · Testing AI systems"
+BRANCH = "13-testing"
+PREVIOUS = "12-evaluation"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
@@ -40,12 +40,22 @@ QUERY = [
 ]
 # Section 12: measure before you optimize. The app doesn't change: it gets measured.
 EVALUATION = [
-    ("Golden set", "evals/datasets/golden.v1.jsonl\n36 questions + evidence", True),
-    ("Run", "the real graph, on a\nfresh copy of data/sample", True),
-    ("Measure", "hit rate · recall@k · MRR\nfacts · refusals · citations", True),
-    ("Judge", "LLM-as-judge: faithfulness\nrelevance · correctness", True),
-    ("Report", "evals/reports/*.json\n--compare two runs", True),
-    ("Gate", "below evals/baseline.json?\nCI fails → no merge", True),
+    ("Golden set", "evals/datasets/golden.v1.jsonl\n36 questions + evidence", False),
+    ("Run", "the real graph, on a\nfresh copy of data/sample", False),
+    ("Measure", "hit rate · recall@k · MRR\nfacts · refusals · citations", False),
+    ("Judge", "LLM-as-judge: faithfulness\nrelevance · correctness", False),
+    ("Report", "evals/reports/*.json\n--compare two runs", False),
+    ("Gate", "below evals/baseline.json?\nCI fails → no merge", False),
+]
+# Section 13: the tests, in layers: fast, free and fake on the left; real, slow and paid
+# on the right. Each layer catches what the one before it can't.
+TESTING = [
+    ("Unit", "pytest: offline, no key\nfakes from tests/fakes.py", True),
+    ("Properties", "Hypothesis: one rule,\nhundreds of made-up inputs", True),
+    ("Snapshots", "exactly what the model\nis sent: tests/snapshots/", True),
+    ("Contracts", "the same checks on\nthe fake and on OpenAI", True),
+    ("Integration", "pytest --integration\nreal Qdrant, Redis, Postgres", True),
+    ("Live", "pytest --live: real answers\nproperties · k of n · judge", True),
 ]
 # Section 11: what decides what one user can find.
 TENANCY = [
@@ -92,7 +102,7 @@ AGENT = [
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES: set[str] = set()  # Section 12 changes no node: it measures them
+GOLD_NODES: set[str] = set()  # Section 13 changes no node: it tests them
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
@@ -145,6 +155,16 @@ MODULES = [
     ("Eval runner", "evals/run.py", "Runs the set → report · --compare · --gate (CI)"),
     ("RAGAS", "evals/ragas_eval.py", "The same report scored by RAGAS (optional)"),
     ("Eval CI", ".github/workflows/evals.yml", "Every PR: free gate; full run with the key"),
+    ("Fakes", "tests/fakes.py", "ScriptedLLM, RuleLLM, KeywordEmbeddings, FixedRetriever"),
+    ("Test layers", "tests/conftest.py", "unit · --integration · --live; no network in unit"),
+    ("Answer checks", "tests/checks.py", "Properties, similarity, k-of-n for varying answers"),
+    ("Properties", "tests/test_properties.py", "Hypothesis: parsers, SQL wall, chunk positions"),
+    ("Snapshots", "tests/snapshots/", "What the model is sent, reviewed in every diff"),
+    ("Contracts", "tests/test_contracts.py", "The same checks on the fakes and on OpenAI"),
+    ("Integration", "tests/integration/", "A real Qdrant server: scope, writers, end to end"),
+    ("Live tests", "tests/live/", "Real answers: facts, refusals, meaning, faithfulness"),
+    ("Test CI", ".github/workflows/ci.yml", "Unit + coverage floor · integration (services)"),
+    ("Nightly", ".github/workflows/live.yml", "Live tests every night, with the key"),
     ("Tenant data", "data/tenants/", "Northwind HR-only bands · a second company"),
     ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
     ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
@@ -166,18 +186,18 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Up to Section 11 we changed DocuMind and checked a few questions by eye.** Section 12
-measures it, so a change is kept because a number went up, not because an answer looked good.
+**Up to Section 12 the tests grew one section at a time.** Section 13 designs them as a whole:
+what each kind of test is for, what it may touch, and how to test answers that change.
 
-- **A golden dataset:** 36 questions with what a good answer needs: the facts, the text the
-  search must find (evidence), and "I don't know" for questions the documents can't answer.
-- **Metrics without an LLM:** retrieval hit rate, recall@k and MRR; facts in the answer;
-  refusals; checked citations; the route; latency. Free and the same every run.
-- **LLM-as-judge:** faithfulness (is every claim in the passages?), answer relevance and
-  correctness against a reference. One narrow prompt each, with a rubric and a reason.
-- **Synthetic questions:** an LLM drafts candidates from the chunks; a person reviews them.
-- **A gate in CI:** every pull request runs the set; a drop below `evals/baseline.json` fails.
-- **The app is unchanged:** nothing is gold in the flows below. Run `python -m evals.run`.
+- **One home for fakes:** `tests/fakes.py`. A scripted LLM that fails when it runs out of
+  replies (LangChain's starts over, silently), and keyword embeddings that rank sensibly.
+- **Three layers:** unit (always, offline: the network is blocked), `--integration`
+  (real Qdrant, Redis, Postgres in Docker) and `--live` (real OpenAI, nightly in CI).
+- **Varying answers:** check properties (the fact, true quotes, "I don't know"), meaning
+  (embeddings) and k-of-n runs, never exact strings.
+- **Also:** property-based tests (Hypothesis), snapshots of what the model is sent,
+  contract tests (fake vs real), and a coverage floor in CI.
+- **The app is unchanged,** except `docker-compose.yml`: Qdrant pinned to the client's version.
 """
 
 
@@ -241,6 +261,11 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Testing: the layers (Section 13)")
+    st.graphviz_chart(pipeline_dot(TESTING, "EVERY CHANGE · pytest"), width="stretch")
+    st.caption("Left to right: faster and free → slower and real. Unit tests run on every "
+               "push; integration tests start Docker services in CI; live tests run nightly.")
 
     st.markdown("#### Evaluation: measure before you optimize (Section 12)")
     st.graphviz_chart(pipeline_dot(EVALUATION, "EVERY CHANGE · python -m evals.run"),

@@ -1,0 +1,17 @@
+system: You check search results BEFORE an answer is written from them. For each numbered
+passage, decide: does it contain information that helps answer the question?
+
+- Relevant: it states (part of) the answer, or a fact the answer needs.
+- Not relevant: it is only on a similar topic, or merely shares some words.
+Be strict: an answer written from irrelevant passages is worse than a new search.
+
+Reply in JSON: {"reason": "<one short sentence>", "relevant": [<passage numbers>]}
+Use an empty list when no passage helps.
+human: Question: How many days of leave do I get?
+
+Passages:
+[1] (source: northwind_employee_handbook.md — 3. Leave Policy > 3.1 Paid Leave)
+Every full-time employee receives 24 days of paid leave per calendar year.
+
+[2] (source: northwind_annual_report_2026.pdf — Page 4)
+Revenue grew 18% to 42.6 million USD.

@@ -1,10 +1,14 @@
 """Section 8: conversational memory. Offline: Redis is faked, Postgres is optional.
 
-Every session store must pass the same contract tests. Postgres runs only if you point
-TEST_POSTGRES_URL at a server you don't mind writing to, for example:
+Every session store must pass the same contract tests. Section 13: the contract also runs
+on a REAL Redis and a REAL Postgres (the integration layer), which checks that fakeredis
+behaves like Redis on everything these tests use:
 
-    docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=pw postgres:17
-    TEST_POSTGRES_URL=postgresql://postgres:pw@localhost:5432/postgres uv run pytest
+    docker compose up -d redis postgres
+    uv run --all-extras pytest --integration tests/test_memory.py
+
+The tests write only where your app doesn't: Redis database 15 and a Postgres schema
+named documind_test. Point them elsewhere with TEST_REDIS_URL and TEST_POSTGRES_URL.
 """
 
 import os
@@ -29,28 +33,41 @@ from app.memory.store import (
     StoredMessage,
 )
 
-POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
+POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL",
+                              "postgresql://documind:documind@localhost:5432/documind")
+REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
 
 
 def postgres_store():
-    if not POSTGRES_URL:
-        pytest.skip("set TEST_POSTGRES_URL to test the Postgres store")
-    psycopg = pytest.importorskip("psycopg")
+    psycopg = pytest.importorskip("psycopg", reason="uv sync --extra postgres")
     connection = psycopg.connect(POSTGRES_URL, autocommit=True)
+    connection.execute("CREATE SCHEMA IF NOT EXISTS documind_test")
+    connection.execute("SET search_path TO documind_test")  # never the app's own tables
     for table in ("documind_messages", "documind_sessions"):
         connection.execute(f"DROP TABLE IF EXISTS {table}")  # start clean
     return PostgresSessionStore(connection)
+
+
+def redis_server_store():
+    import redis
+
+    client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+    client.flushdb()  # database 15 by default: not the app's database 0
+    return RedisSessionStore(client, 3600)
 
 
 STORES = {
     "memory": InMemorySessionStore,
     "sqlite": lambda: SqliteSessionStore(sqlite3.connect(":memory:", check_same_thread=False)),
     "redis": lambda: RedisSessionStore(fakeredis.FakeRedis(decode_responses=True), 3600),
-    "postgres": postgres_store,
+    "redis-server": redis_server_store,  # integration: a real Redis
+    "postgres": postgres_store,  # integration: a real Postgres
 }
+INTEGRATION = {"redis-server", "postgres"}
 
 
-@pytest.fixture(params=list(STORES))
+@pytest.fixture(params=[pytest.param(name, marks=pytest.mark.integration) if name in INTEGRATION
+                        else name for name in STORES])
 def store(request):
     return STORES[request.param]()
 

@@ -4,6 +4,7 @@ on: [push, pull_request]
 
 jobs:
   test:
+    name: Lint + unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -11,5 +12,35 @@ jobs:
       - run: uv sync
       - name: Lint
         run: uv run ruff check .
-      - name: Tests (offline, no API key needed)
-        run: uv run pytest -q
+      - name: Unit tests (offline, no API key) + coverage floor (pyproject.toml)
+        run: uv run pytest -q --cov
+
+  # Section 13: the same code against REAL databases. GitHub starts the containers
+  # (the same images as docker-compose.yml) next to the job, and stops them after.
+  integration:
+    name: Integration tests (Qdrant, Redis, Postgres)
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.15.1
+        ports: ["6333:6333"]
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+      postgres:
+        image: postgres:17
+        ports: ["5432:5432"]
+        env:
+          POSTGRES_USER: documind
+          POSTGRES_PASSWORD: documind
+          POSTGRES_DB: documind
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra redis --extra postgres
+      - name: Wait for Qdrant (it has no health check in its image)
+        run: timeout 60 bash -c 'until curl -sf localhost:6333/readyz; do sleep 2; done'
+      - name: Integration tests
+        run: uv run pytest -q --integration -m integration

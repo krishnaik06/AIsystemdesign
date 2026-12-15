@@ -1,0 +1,30 @@
+name: Live tests
+
+# Section 13: the real models, every night and on demand (Actions → Live tests → Run).
+# Not on every pull request: they cost money and their answers vary. The Evals workflow
+# (Section 12) is the per-PR quality gate; this one checks the model still behaves the
+# way the code expects (structured output, citations, "I don't know").
+on:
+  schedule:
+    - cron: "0 3 * * *"  # 03:00 UTC every day
+  workflow_dispatch:
+
+jobs:
+  live:
+    name: Live tests (OpenAI)
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - name: No OPENAI_API_KEY secret
+        if: env.OPENAI_API_KEY == ''
+        run: echo "::notice::No OPENAI_API_KEY secret, so the live tests were skipped."
+      - uses: actions/checkout@v4
+        if: env.OPENAI_API_KEY != ''
+      - uses: astral-sh/setup-uv@v6
+        if: env.OPENAI_API_KEY != ''
+      - run: uv sync
+        if: env.OPENAI_API_KEY != ''
+      - name: Live tests (a few cents)
+        if: env.OPENAI_API_KEY != ''
+        run: uv run pytest -q --live -m live
