@@ -6,7 +6,7 @@ and finally make it production-ready (evaluation, security, observability, deplo
 
 Full course outline: **[syllabus.md](syllabus.md)**
 
-**Stack:** Python · OpenAI API · LangChain · LangGraph · Chroma · Streamlit · FastAPI · (later) Redis, Docker
+**Stack:** Python · OpenAI API · LangChain · LangGraph · Chroma · Streamlit · FastAPI · (later) Redis, Docker, Google Cloud (`gcloud`) for deployment
 
 ---
 
