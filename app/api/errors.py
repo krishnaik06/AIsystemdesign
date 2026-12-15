@@ -12,6 +12,8 @@ bug report leads straight to the log.
 | bad request body (schemas.py)        | 422    | invalid_request            |
 | our own checks (ApiError)            | 4xx    | e.g. unsupported_file_type |
 | unknown session (Section 8)          | 404    | session_not_found          |
+| no key or token, or a bad one (S. 11)| 401    | not_authenticated, ...     |
+| not allowed: role, scope (Section 11)| 403    | forbidden                  |
 | OpenAI: rate limit                   | 429    | llm_rate_limited           |
 | OpenAI: wrong or missing key         | 502    | llm_auth_failed            |
 | OpenAI: down or too slow             | 503    | llm_unavailable            |
@@ -30,6 +32,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from app.auth.access import AccessDenied
+
 log = logging.getLogger("documind.api")
 
 
@@ -45,6 +49,9 @@ def to_api_error(exc: Exception) -> ApiError:
     """Turn any exception into an ApiError: known ones get a precise answer."""
     if isinstance(exc, ApiError):
         return exc
+    if isinstance(exc, AccessDenied):  # Section 11: who may do what
+        return ApiError(403, "forbidden", str(exc))
+    # (A search refused for a missing scope, PermissionError, is OUR bug: a 500 below.)
     if isinstance(exc, openai.RateLimitError):
         return ApiError(429, "llm_rate_limited", "The language model is busy. Retry shortly.")
     if isinstance(exc, openai.AuthenticationError):
@@ -86,5 +93,6 @@ def add_error_handlers(app: FastAPI) -> None:
         return JSONResponse(error_body(error, request), status_code=error.status)
 
     app.add_exception_handler(ApiError, known_or_unknown)
+    app.add_exception_handler(AccessDenied, known_or_unknown)
     app.add_exception_handler(openai.OpenAIError, known_or_unknown)
     app.add_exception_handler(Exception, known_or_unknown)  # the safety net: bugs

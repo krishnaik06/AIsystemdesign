@@ -14,6 +14,9 @@ A session is one conversation: its messages, in order, plus a running summary of
 oldest ones (`summarized` = how many leading messages the summary already covers).
 Messages are never rewritten: the summary sits beside them. So the full transcript is
 always there to show, and only what goes into the PROMPT shrinks (memory/context.py).
+
+Section 11: a session has an OWNER, the user who started it ("northwind:alice"). The API
+lists only your own sessions, and answers 404 for anyone else's, as if it didn't exist.
 """
 
 import json
@@ -58,13 +61,14 @@ class Session:
     summary: str = ""  # the oldest messages, summarized (Section 8: long conversations)
     summarized: int = 0  # how many leading messages the summary covers
     messages: list[StoredMessage] = field(default_factory=list)  # empty in list()
+    owner: str = ""  # Section 11: the user id who started it ("" = AUTH=off)
 
 
 class SessionStore(ABC):
     """What every backend can do. Each method is one small read or write."""
 
     @abstractmethod
-    def create(self, title: str = "") -> Session: ...
+    def create(self, title: str = "", owner: str = "") -> Session: ...
 
     @abstractmethod
     def get(self, session_id: str) -> Session | None:
@@ -78,8 +82,10 @@ class SessionStore(ABC):
     def set_summary(self, session_id: str, summary: str, summarized: int) -> None: ...
 
     @abstractmethod
-    def list(self, limit: int = 20) -> list[Session]:
-        """The most recently used sessions first, WITHOUT their messages."""
+    def list(self, limit: int = 20, owner: str | None = None) -> list[Session]:
+        """The most recently used sessions first, WITHOUT their messages.
+
+        owner: only that user's sessions (Section 11). None: everyone's (the CLI)."""
 
     @abstractmethod
     def delete(self, session_id: str) -> bool:
@@ -104,9 +110,9 @@ class InMemorySessionStore(SessionStore):
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()  # requests run in several threads
 
-    def create(self, title: str = "") -> Session:
+    def create(self, title: str = "", owner: str = "") -> Session:
         stamp = now()
-        session = Session(new_id(), title, stamp, stamp)
+        session = Session(new_id(), title, stamp, stamp, owner=owner)
         with self._lock:
             self._sessions[session.id] = session
         return replace(session, messages=[])
@@ -129,9 +135,10 @@ class InMemorySessionStore(SessionStore):
             session = self._sessions[session_id]
             session.summary, session.summarized = summary, summarized
 
-    def list(self, limit: int = 20) -> list[Session]:
+    def list(self, limit: int = 20, owner: str | None = None) -> list[Session]:
         with self._lock:
-            newest = sorted(self._sessions.values(), key=lambda s: s.updated_at, reverse=True)
+            mine = [s for s in self._sessions.values() if owner is None or s.owner == owner]
+            newest = sorted(mine, key=lambda s: s.updated_at, reverse=True)
             return [replace(s, messages=[]) for s in newest[:limit]]
 
     def delete(self, session_id: str) -> bool:
@@ -149,7 +156,8 @@ TABLES = [
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         summary TEXT NOT NULL DEFAULT '',
-        summarized INTEGER NOT NULL DEFAULT 0)""",
+        summarized INTEGER NOT NULL DEFAULT 0,
+        owner TEXT NOT NULL DEFAULT '')""",
     """CREATE TABLE IF NOT EXISTS documind_messages (
         session_id TEXT NOT NULL,
         position INTEGER NOT NULL,
@@ -158,7 +166,7 @@ TABLES = [
         created_at TEXT NOT NULL,
         PRIMARY KEY (session_id, position))""",
 ]
-SESSION_COLUMNS = "id, title, created_at, updated_at, summary, summarized"
+SESSION_COLUMNS = "id, title, created_at, updated_at, summary, summarized, owner"
 
 
 class SqlSessionStore(SessionStore):
@@ -176,6 +184,16 @@ class SqlSessionStore(SessionStore):
         self._lock = threading.Lock()
         for sql in TABLES:
             self._run(sql)
+        self._add_owner_column()
+
+    def _add_owner_column(self) -> None:
+        """A database made before Section 11 has no owner column: add it (a migration).
+        Its old sessions get owner '': nobody's, so no signed-in user can see them."""
+        try:
+            self._run("SELECT owner FROM documind_sessions LIMIT 0")
+        except Exception:
+            self.db.rollback()
+            self._run("ALTER TABLE documind_sessions ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
 
     def _run(self, sql: str, params: tuple = ()) -> list[tuple]:
         with self._lock:
@@ -184,11 +202,16 @@ class SqlSessionStore(SessionStore):
             self.db.commit()
             return rows
 
-    def create(self, title: str = "") -> Session:
+    @staticmethod
+    def _session(row: tuple, messages: list[StoredMessage] | None = None) -> Session:
+        *columns, owner = row  # SESSION_COLUMNS, owner last
+        return Session(*columns, messages=messages or [], owner=owner)
+
+    def create(self, title: str = "", owner: str = "") -> Session:
         stamp = now()
-        session = Session(new_id(), title, stamp, stamp)
-        self._run("INSERT INTO documind_sessions (id, title, created_at, updated_at) "
-                  "VALUES (?, ?, ?, ?)", (session.id, title, stamp, stamp))
+        session = Session(new_id(), title, stamp, stamp, owner=owner)
+        self._run("INSERT INTO documind_sessions (id, title, created_at, updated_at, owner) "
+                  "VALUES (?, ?, ?, ?, ?)", (session.id, title, stamp, stamp, owner))
         return session
 
     def get(self, session_id: str) -> Session | None:
@@ -198,7 +221,7 @@ class SqlSessionStore(SessionStore):
             return None
         messages = self._run("SELECT role, content, created_at FROM documind_messages "
                              "WHERE session_id = ? ORDER BY position", (session_id,))
-        return Session(*rows[0], messages=[StoredMessage(*row) for row in messages])
+        return self._session(rows[0], [StoredMessage(*row) for row in messages])
 
     def append(self, session_id: str, messages: list[StoredMessage]) -> None:
         start = self._run("SELECT COUNT(*) FROM documind_messages WHERE session_id = ?",
@@ -215,10 +238,14 @@ class SqlSessionStore(SessionStore):
         self._run("UPDATE documind_sessions SET summary = ?, summarized = ? WHERE id = ?",
                   (summary, summarized, session_id))
 
-    def list(self, limit: int = 20) -> list[Session]:
-        rows = self._run(f"SELECT {SESSION_COLUMNS} FROM documind_sessions "
-                         "ORDER BY updated_at DESC LIMIT ?", (limit,))
-        return [Session(*row) for row in rows]
+    def list(self, limit: int = 20, owner: str | None = None) -> list[Session]:
+        if owner is None:
+            rows = self._run(f"SELECT {SESSION_COLUMNS} FROM documind_sessions "
+                             "ORDER BY updated_at DESC LIMIT ?", (limit,))
+        else:
+            rows = self._run(f"SELECT {SESSION_COLUMNS} FROM documind_sessions WHERE owner = ? "
+                             "ORDER BY updated_at DESC LIMIT ?", (owner, limit))
+        return [self._session(row) for row in rows]
 
     def delete(self, session_id: str) -> bool:
         self._run("DELETE FROM documind_messages WHERE session_id = ?", (session_id,))
@@ -243,6 +270,7 @@ class RedisSessionStore(SessionStore):
         documind:session:<id>            hash: title, created_at, updated_at, summary...
         documind:session:<id>:messages   list: one JSON message per item, in order
         documind:sessions                sorted set: id → last used (to list the newest)
+        documind:sessions:<owner>        the same, for one user's sessions (Section 11)
 
     Every write renews the TTL: a conversation nobody touches for SESSION_TTL_DAYS
     disappears on its own. Redis does the cleanup; no cron job needed.
@@ -257,26 +285,32 @@ class RedisSessionStore(SessionStore):
     def _keys(self, session_id: str) -> tuple[str, str]:
         return f"{self.PREFIX}{session_id}", f"{self.PREFIX}{session_id}:messages"
 
-    def _touch(self, pipe, session_id: str, stamp: str) -> None:
+    def _index(self, owner: str | None) -> str:
+        return self.INDEX if owner is None else f"{self.INDEX}:{owner}"
+
+    def _touch(self, pipe, session_id: str, stamp: str, owner: str) -> None:
         info, messages = self._keys(session_id)
         pipe.hset(info, "updated_at", stamp)
         pipe.zadd(self.INDEX, {session_id: time.time()})
+        pipe.zadd(self._index(owner), {session_id: time.time()})
         pipe.expire(info, self.ttl)
         pipe.expire(messages, self.ttl)
 
-    def create(self, title: str = "") -> Session:
+    def create(self, title: str = "", owner: str = "") -> Session:
         stamp = now()
-        session = Session(new_id(), title, stamp, stamp)
+        session = Session(new_id(), title, stamp, stamp, owner=owner)
         pipe = self.redis.pipeline()  # several commands, one round trip
         pipe.hset(self._keys(session.id)[0], mapping={
-            "title": title, "created_at": stamp, "summary": "", "summarized": 0})
-        self._touch(pipe, session.id, stamp)
+            "title": title, "created_at": stamp, "summary": "", "summarized": 0,
+            "owner": owner})
+        self._touch(pipe, session.id, stamp, owner)
         pipe.execute()
         return session
 
     def _session(self, session_id: str, data: dict) -> Session:
         return Session(session_id, data["title"], data["created_at"], data["updated_at"],
-                       data.get("summary", ""), int(data.get("summarized", 0)))
+                       data.get("summary", ""), int(data.get("summarized", 0)),
+                       owner=data.get("owner", ""))
 
     def get(self, session_id: str) -> Session | None:
         info, messages = self._keys(session_id)
@@ -292,7 +326,7 @@ class RedisSessionStore(SessionStore):
         info, key = self._keys(session_id)
         pipe = self.redis.pipeline()
         pipe.rpush(key, *[json.dumps(m.__dict__, ensure_ascii=False) for m in messages])
-        self._touch(pipe, session_id, now())
+        self._touch(pipe, session_id, now(), self.redis.hget(info, "owner") or "")
         pipe.execute()
         if not self.redis.hget(info, "title"):
             self.redis.hset(info, "title", title_from(messages))
@@ -301,19 +335,21 @@ class RedisSessionStore(SessionStore):
         self.redis.hset(self._keys(session_id)[0],
                         mapping={"summary": summary, "summarized": summarized})
 
-    def list(self, limit: int = 20) -> list[Session]:
-        sessions = []
-        for session_id in self.redis.zrevrange(self.INDEX, 0, limit - 1):
+    def list(self, limit: int = 20, owner: str | None = None) -> list[Session]:
+        sessions, index = [], self._index(owner)
+        for session_id in self.redis.zrevrange(index, 0, limit - 1):
             data = self.redis.hgetall(self._keys(session_id)[0])
             if data:
                 sessions.append(self._session(session_id, data))
             else:  # expired: drop it from the index too
-                self.redis.zrem(self.INDEX, session_id)
+                self.redis.zrem(index, session_id)
         return sessions
 
     def delete(self, session_id: str) -> bool:
+        owner = self.redis.hget(self._keys(session_id)[0], "owner") or ""
         removed = self.redis.delete(*self._keys(session_id))
         self.redis.zrem(self.INDEX, session_id)
+        self.redis.zrem(self._index(owner), session_id)
         return removed > 0
 
 

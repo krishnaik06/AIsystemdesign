@@ -49,6 +49,10 @@ def make_route_node(llm: BaseChatModel, available: set[str] | None = None):
         if chosen not in available:  # e.g. "web" with WEB_SEARCH=off
             return {"route": "documents",
                     "actions": [f"route → documents ({chosen} is switched off)"]}
+        if state.get("routes") is not None and chosen not in state["routes"]:
+            # Section 11: e.g. the database belongs to another tenant
+            return {"route": "documents",
+                    "actions": [f"route → documents ({chosen} is not allowed for this user)"]}
         return {"route": chosen, "actions": [f"route → {chosen}"]}
 
     return route

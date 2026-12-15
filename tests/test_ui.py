@@ -214,8 +214,8 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 8  # ingestion, question, multi-modal, CSV → SQL, corrective, agent,
-    #                          UI ↔ API, the graph
+    assert len(charts) == 9  # ingestion, question, tenancy, multi-modal, CSV → SQL,
+    #                          corrective, agent, UI ↔ API, the graph
     assert not at.chat_input  # the chat is hidden in this view
 
 
@@ -393,7 +393,7 @@ def report_store(image_dir) -> InMemoryVectorStore:
 
 def test_tables_and_figures_are_shown_as_what_they_are(ui_for, ui_settings, tmp_path):
     settings = ui_settings.model_copy(update={"image_dir": str(tmp_path / "images")})
-    store = report_store(tmp_path / "images")
+    store = report_store(tmp_path / "images" / "northwind")
     reply = json.dumps({"answerable": True, "answer": "Europe: 4,990 [1].", "citations": []})
     graph = build_graph(FakeListChatModel(responses=["documents", reply]),
                         get_retriever(store, top_k=2))
@@ -409,7 +409,7 @@ def test_tables_and_figures_are_shown_as_what_they_are(ui_for, ui_settings, tmp_
 
 
 def test_only_tables_sends_a_content_type_filter(ui_for, ui_settings, tmp_path):
-    store = report_store(tmp_path / "images")
+    store = report_store(tmp_path / "images" / "northwind")
     seen = []
 
     class Recording:
@@ -430,3 +430,34 @@ def test_only_tables_sends_a_content_type_filter(ui_for, ui_settings, tmp_path):
     kinds.set_value(["table"]).run()
     app.chat_input[0].set_value("Revenue?").run()
     assert seen and seen[-1] == {"content_type": ["table"]}
+
+
+# ---------------------------------------------------------------
+# Section 11: signing in (AUTH=on)
+# ---------------------------------------------------------------
+def test_with_users_the_app_asks_for_a_key_and_shows_who_is_signed_in(ui_for, ui_settings):
+    from app.auth import UserStore
+
+    on = ui_settings.model_copy(update={"auth": "on",
+                                        "jwt_secret": SecretStr("s" * 40)})
+    users = UserStore.in_memory()
+    bob = users.new_key(users.add("northwind", "bob", "member").id)
+    services = services_for(on, ["x"])
+    services.users = users
+    app = ui_for(services).run()
+
+    assert not app.exception
+    assert "Sign in" in page_text(app) and not app.chat_input  # nothing before signing in
+    app.text_input[0].input("dm_wrong")  # in a form: sent with the submit click
+    app.button[0].click().run()
+    assert "auth" not in app.session_state and app.error
+
+    app.text_input[0].input(bob)
+    app.button[0].click().run()
+    assert not app.exception
+    assert app.session_state.auth["user"]["id"] == "northwind:bob"
+    assert "bob" in " ".join(m.value for m in app.sidebar.markdown)
+    assert not app.sidebar.get("file_uploader")  # a member: no uploads
+    assert not any("Clear knowledge base" in b.label for b in app.sidebar.button)
+    # the token is this browser session's, never set on the shared, cached client
+    assert "Authorization" not in api.connect().headers

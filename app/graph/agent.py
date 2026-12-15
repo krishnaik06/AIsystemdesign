@@ -43,13 +43,30 @@ def describe(call: dict) -> str:
     return f'{call["name"]}("{value if len(value) <= 120 else value[:117] + "…"}")'
 
 
+# Section 11: which route each tool belongs to (a user without the route loses the tool)
+TOOL_ROUTE = {"search_documents": "documents", "search_web": "web",
+              "query_database": "database"}
+
+
+def usable(tool_list: list, routes: list[str] | None) -> list:
+    """The tools this user may call: all of them, or those of their allowed routes."""
+    if routes is None:
+        return tool_list
+    return [t for t in tool_list if TOOL_ROUTE.get(t.name, "documents") in routes]
+
+
 def make_agent_node(llm: BaseChatModel, tools: ToolFactory, max_steps: int):
-    model = llm.bind_tools(tools(None))  # the model sees each tool's name + description
+    every_tool = tools(None)
+    model = llm.bind_tools(every_tool)  # the model sees each tool's name + description
 
     def agent(state: ChatState) -> dict:
         messages = [SystemMessage(AGENT_SYSTEM), *recent(state.get("history")),
                     HumanMessage(state["question"]), *state.get("scratchpad", [])]
-        reply = model.invoke(messages)
+        allowed = usable(every_tool, state.get("routes"))
+        # A tool the user may not use is not even SHOWN to the model (and run_tools
+        # refuses it anyway, if the model names it).
+        chosen = model if len(allowed) == len(every_tool) else llm.bind_tools(allowed)
+        reply = chosen.invoke(messages)
         update: dict = {"route": "agent", "scratchpad": [reply]}
         if reply.tool_calls and rounds(state) < max_steps:  # ACT: the tools node runs them
             update["actions"] = [f"agent → {describe(c)}" for c in reply.tool_calls]
@@ -84,7 +101,8 @@ def same(a: Document, b: Document) -> bool:
 def make_tools_node(tools: ToolFactory):
     def run_tools(state: ChatState) -> dict:
         """Run every tool call of the agent's last message; keep what they found."""
-        by_name = {tool.name: tool for tool in tools(state.get("filters"))}
+        by_name = {tool.name: tool
+                    for tool in usable(tools(state.get("filters")), state.get("routes"))}
         documents, results, actions, update = list(state.get("documents", [])), [], [], {}
         for call in state["scratchpad"][-1].tool_calls:
             tool = by_name.get(call["name"])

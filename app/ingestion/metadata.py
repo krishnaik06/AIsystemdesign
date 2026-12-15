@@ -13,6 +13,8 @@
 | section       | chunker.py    | "Leave > Annual leave"          | citations, better retrieval |
 | start_index   | chunker.py    | 1840                            | stable chunk ids            |
 | ingested_at   | pipeline.py   | "2026-12-12"                    | freshness, re-ingest checks |
+| tenant        | pipeline.py   | "northwind"                     | access control (Sec. 11)    |
+| group         | pipeline.py   | "everyone" or "hr"              | access control (Sec. 11)    |
 
 Section 3 uses these keys to FILTER searches (e.g. only file_type == "pdf").
 """

@@ -33,6 +33,10 @@ class Message(BaseModel):
 class Filters(BaseModel):
     """Search only part of the knowledge base (Section 3). Empty = search everything."""
 
+    # Section 11: an unknown key is an error (422), not silently dropped. A client sending
+    # {"tenant": ...} learns at once that the server sets the scope, not the request.
+    model_config = ConfigDict(extra="forbid")
+
     source: list[str] | None = Field(None, examples=[["northwind_employee_handbook.md"]])
     file_type: list[str] | None = Field(None, examples=[["md"]])
     # Section 10: only tables, only image descriptions, or only plain text
@@ -197,6 +201,7 @@ class Job(BaseModel):
 class DocumentInfo(BaseModel):
     source: str
     chunks: int
+    group: str | None = Field(None, description="Section 11: who in the tenant may read it")
 
 
 class DocumentList(BaseModel):
@@ -237,6 +242,29 @@ class ServerInfo(BaseModel):
     supported_types: list[str] = Field(examples=[[".md", ".pdf"]])
     max_upload_mb: int
     api_key_required: bool
+    auth: Literal["off", "on"] = Field("off", description="Section 11: users and tenants")
+
+
+# ---------------------------------------------------------------
+# Section 11: who is signed in
+# ---------------------------------------------------------------
+class UserOut(BaseModel):
+    id: str = Field(examples=["northwind:alice"])
+    tenant: str = Field(examples=["northwind"])
+    name: str = Field(examples=["alice"])
+    role: Literal["admin", "member"]
+    groups: list[str] = Field(description="The document groups they may read",
+                              examples=[["everyone", "hr"]])
+    database: bool = Field(description="Whether their questions may use the database route")
+
+
+class TokenOut(BaseModel):
+    """POST /auth/token: send it as `Authorization: Bearer <access_token>`."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int = Field(description="Seconds until it expires: then ask for a new one")
+    user: UserOut
 
 
 # ---------------------------------------------------------------
@@ -245,6 +273,7 @@ class ServerInfo(BaseModel):
 class Health(BaseModel):
     status: Literal["ok"] = "ok"
     version: str
+    auth: Literal["off", "on"] = Field("off", description="Section 11: on = sign in first")
 
 
 class Readiness(BaseModel):

@@ -17,6 +17,8 @@ class ChatState(TypedDict, total=False):
     history: list[BaseMessage]  # filled by the caller: earlier turns of the conversation
     # (Section 8: from the session: a summary of older turns + the latest ones, in budget)
     filters: Filters  # optional, from the caller: search only matching chunks
+    # (Section 11: the API adds the user's scope, {"tenant": ..., "group": [...]})
+    routes: list[str]  # Section 11, optional: the routes this user may take (None = all)
     # filled by "route" (Section 9: four routes), or "agent" when the agent decided
     route: Literal["documents", "database", "web", "chat", "agent"]
     search_question: str  # filled by "transform": the question, made standalone

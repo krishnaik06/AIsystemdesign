@@ -13,6 +13,10 @@ Configured from the environment or .env:
 
     DOCUMIND_API_URL   where the API runs (default http://127.0.0.1:8000)
     DOCUMIND_API_KEY   sent as X-API-Key; if unset, API_KEY is used (same .env, same key)
+
+Section 11 (AUTH=on): each person signs in with THEIR OWN key, in the page. The key is
+traded for a token (POST /auth/token), and the token goes with every call of that
+browser session only: client.as_user(token).
 """
 
 import json
@@ -46,13 +50,23 @@ class ApiError(Exception):
 class DocuMindClient:
     """One method per endpoint. Takes an httpx.Client, so tests can pass a FastAPI TestClient."""
 
-    def __init__(self, http: httpx.Client):
+    def __init__(self, http: httpx.Client, headers: dict[str, str] | None = None):
         self.http = http
+        self.headers = headers or {}  # Section 11: this user's token, on every call
+
+    def as_user(self, token: str) -> "DocuMindClient":
+        """The same connection, signed in as one user (Section 11).
+
+        A NEW client object, not a header set on this one: the Streamlit app caches ONE
+        client for every browser tab (st.cache_resource). A token set on it would make
+        every visitor that user."""
+        return DocuMindClient(self.http, {"Authorization": f"Bearer {token}"})
 
     # ---- plumbing ----
     def _call(self, method: str, path: str, **kwargs) -> httpx.Response:
         try:
-            response = self.http.request(method, path, **kwargs)
+            headers = {**self.headers, **kwargs.pop("headers", {})}
+            response = self.http.request(method, path, headers=headers, **kwargs)
         except httpx.TransportError as error:  # nothing listening, DNS, timeout...
             raise ApiError(None, "api_unreachable", str(error)) from error
         if response.is_error:
@@ -60,6 +74,18 @@ class DocuMindClient:
         return response
 
     # ---- endpoints ----
+    def health(self) -> dict:
+        """GET /health: open. Section 11: {"auth": "on"} means sign in first."""
+        return self._call("GET", "/health").json()
+
+    def token(self, api_key: str) -> dict:
+        """POST /auth/token: your API key → {"access_token", "expires_in", "user"}."""
+        return self._call("POST", "/auth/token", headers={"X-API-Key": api_key}).json()
+
+    def me(self) -> dict:
+        """GET /me: who this client is signed in as: tenant, role, groups."""
+        return self._call("GET", "/me").json()
+
     def info(self) -> dict:
         """GET /info: settings, the allowed options, prompts, the graph's shape."""
         return self._call("GET", "/info").json()
@@ -72,10 +98,11 @@ class DocuMindClient:
         """DELETE /documents: empty the knowledge base."""
         self._call("DELETE", "/documents")
 
-    def upload(self, files: list[tuple[str, bytes]]) -> dict:
-        """POST /documents: answers at once with a job; ingestion runs in the background."""
+    def upload(self, files: list[tuple[str, bytes]], group: str = "everyone") -> dict:
+        """POST /documents: answers at once with a job; ingestion runs in the background.
+        Section 11: `group` = who in the tenant may read them."""
         parts = [("files", (name, content)) for name, content in files]
-        return self._call("POST", "/documents", files=parts).json()
+        return self._call("POST", "/documents", files=parts, data={"group": group}).json()
 
     def job(self, job_id: str) -> dict:
         """GET /jobs/{id}: queued → running → done (or failed)."""
@@ -104,7 +131,8 @@ class DocuMindClient:
     def chat_stream(self, body: dict) -> Iterator[tuple[str, dict]]:
         """POST /chat/stream: yield (event, data) as each Server-Sent Event arrives."""
         try:
-            with self.http.stream("POST", "/chat/stream", json=body) as response:
+            with self.http.stream("POST", "/chat/stream", json=body,
+                                  headers=self.headers) as response:
                 if response.is_error:  # e.g. 422 for a bad option: sent before any event
                     response.read()
                     raise error_from(response)

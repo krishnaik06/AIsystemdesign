@@ -20,11 +20,14 @@ MAX_PARENT_CHARS = 4000  # a parent is cut here, so one huge section can't flood
 
 
 def parent_key(doc: Document) -> tuple | None:
+    """Section 11: the tenant is part of the key. Two tenants' "handbook.md — Leave"
+    sections are different parents: joined together, one tenant's hit would carry the
+    other tenant's text into the prompt."""
     meta = doc.metadata
     if meta.get("section"):
-        return "section", meta.get("source"), meta["section"]
+        return "section", meta.get("tenant"), meta.get("source"), meta["section"]
     if isinstance(meta.get("page"), int):
-        return "page", meta.get("source"), meta["page"]
+        return "page", meta.get("tenant"), meta.get("source"), meta["page"]
     return None  # no bigger unit to expand to
 
 

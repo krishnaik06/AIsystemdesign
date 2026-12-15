@@ -31,6 +31,8 @@ WebSearchName = Literal["off", "duckduckgo", "tavily"]
 # Section 10: how PDFs are read, and whether images are described by a vision model.
 PdfParser = Literal["text", "layout"]
 ImageDescriptions = Literal["off", "llm"]
+# Section 11: who may use the API, and see what.
+AuthMode = Literal["off", "on"]
 
 
 class Settings(BaseSettings):
@@ -143,6 +145,23 @@ class Settings(BaseSettings):
     vision_model: str = ""  # the model that reads images. Empty = LLM_MODEL (gpt-4o-mini can)
     image_dir: str = "storage/images"  # where extracted images are kept, so the UI can show them
 
+    # ---- Users and tenants (Section 11) ----
+    # off  one company, no accounts: everyone sees every document (Sections 1-10).
+    #      API_KEY, if set, is the one shared key.
+    # on   every request is made by a USER of a TENANT (a customer company). A user sends
+    #      their own API key (X-API-Key) or a token from POST /auth/token (Bearer), and
+    #      only ever finds their tenant's chunks, in the groups they belong to.
+    #      Create users with:  uv run python -m app.cli users add ...
+    auth: AuthMode = "off"
+    users_db: str = "storage/users.db"  # users and the hashes of their API keys
+    # Signs the tokens (JWT, HS256). Anyone who has it can sign in as anyone: a secret, at
+    # least 32 characters. Make one:  uv run python -m app.cli users secret
+    jwt_secret: SecretStr | None = None
+    jwt_minutes: int = 30  # a token works this long; then the client asks for a new one
+    # The tenant the CLI ingests into and asks as, and the owner of SQL_DATABASE: only this
+    # tenant's users get the database route.
+    default_tenant: str = "northwind"
+
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
         if not 0 < self.keep_recent < self.summarize_after:
@@ -157,6 +176,16 @@ class Settings(BaseSettings):
             raise ValueError("WEB_SEARCH=tavily needs TAVILY_API_KEY (or use duckduckgo)")
         if self.max_retries < 0 or self.agent_max_steps < 1:
             raise ValueError("MAX_RETRIES must be 0 or more, AGENT_MAX_STEPS 1 or more")
+        return self
+
+    @model_validator(mode="after")
+    def check_auth(self) -> "Settings":
+        if self.auth == "on":
+            secret = self.jwt_secret.get_secret_value() if self.jwt_secret else ""
+            if len(secret) < 32:
+                raise ValueError("AUTH=on needs JWT_SECRET: at least 32 random characters")
+        if self.jwt_minutes < 1:
+            raise ValueError("JWT_MINUTES must be 1 or more")
         return self
 
 

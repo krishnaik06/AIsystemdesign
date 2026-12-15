@@ -235,6 +235,9 @@ def cannot_connect(error: api.ApiError) -> None:
             "OPENAI_API_KEY is not set), fix that first. API somewhere else? Set "
             "`DOCUMIND_API_URL` in `.env`."
         )
+    elif error.code in ("invalid_token", "not_authenticated") and "auth" in st.session_state:
+        # Section 11: the token expired (JWT_MINUTES): sign in again
+        sign_out("Your sign-in expired: sign in again.")
     elif error.code == "invalid_api_key":
         st.error(
             "**The API wants an API key.** Put the server's `API_KEY` in `.env` (or set "
@@ -245,10 +248,42 @@ def cannot_connect(error: api.ApiError) -> None:
     st.stop()
 
 
-def process(client: api.DocuMindClient, files: list[tuple[str, bytes]]) -> dict:
+def sign_in(client: api.DocuMindClient) -> None:
+    """Section 11: AUTH=on. Trade the user's API key for a token, kept in THIS browser
+    session only (st.session_state), never in the shared, cached client."""
+    st.markdown("### Sign in")
+    st.caption("This DocuMind server has users and tenants (Section 11). Paste the API key "
+               "you were given: `uv run python -m app.cli users demo` makes some.")
+    if notice := st.session_state.pop("notice", None):
+        st.warning(notice)
+    with st.form("sign-in"):
+        key = st.text_input("API key", type="password", placeholder="dm_…")
+        submitted = st.form_submit_button("Sign in", type="primary")
+    if submitted:
+        try:
+            st.session_state.auth = client.token(key.strip())  # POST /auth/token
+        except api.ApiError as error:
+            st.error(error.message)
+        else:
+            open_session(None)  # a new user starts with a new conversation
+            st.rerun()
+    st.stop()
+
+
+def sign_out(notice: str | None = None) -> None:
+    for key in ("auth", "messages", "session_id"):
+        st.session_state.pop(key, None)
+    st.query_params.clear()
+    if notice:
+        st.session_state.notice = notice
+    st.rerun()
+
+
+def process(client: api.DocuMindClient, files: list[tuple[str, bytes]],
+            group: str = "everyone") -> dict:
     """Upload, then poll the job until ingestion finishes (Section 6: 202 + a job id)."""
     with st.status("Uploading…", expanded=False) as status:
-        job = client.upload(files)
+        job = client.upload(files, group)
         while job["status"] in ("queued", "running"):
             status.update(label=f"Loading, chunking and embedding… ({job['status']})")
             time.sleep(0.5)
@@ -260,15 +295,28 @@ def process(client: api.DocuMindClient, files: list[tuple[str, bytes]]) -> dict:
 # ---------------------------------------------------------------
 # Connect: everything below comes from the API
 # ---------------------------------------------------------------
+SUBTITLE = "Section 11 — Users and tenants"
 client = get_client()
+try:
+    auth_on = client.health().get("auth") == "on"  # GET /health: open, no key needed
+except api.ApiError as error:
+    header(f"DocuMind · {SUBTITLE}")
+    cannot_connect(error)
+if auth_on:  # Section 11: sign in first, then every call carries this user's token
+    if "auth" not in st.session_state:
+        header(f"DocuMind · {SUBTITLE}")
+        sign_in(client)
+    client = client.as_user(st.session_state.auth["access_token"])
+me = st.session_state.auth["user"] if auth_on else None  # tenant, role, groups
 try:
     info = client.info()  # settings, menus, prompts, the graph (GET /info)
     kb = client.documents()  # what's in the knowledge base (GET /documents)
 except api.ApiError as error:
-    header("DocuMind · Section 9 — Agentic RAG")
+    header(f"DocuMind · {SUBTITLE}")
     cannot_connect(error)
 
-header(f"DocuMind v{info['version']} · Section 9 — Agentic RAG")
+header(f"DocuMind v{info['version']} · {SUBTITLE}")
+can_upload = me is None or me["role"] == "admin"  # Section 11: admins add and remove
 
 if "messages" not in st.session_state:
     st.session_state.messages = []  # [{"role", "content", "seconds", "sources", ...}]
@@ -280,6 +328,14 @@ if "messages" not in st.session_state:
 # Sidebar: knowledge base
 # ---------------------------------------------------------------
 with st.sidebar:
+    if me is not None:  # Section 11: who is signed in, and what they may read
+        st.markdown(f"**👤 {html.escape(me['name'])}** · {html.escape(me['tenant'])} · "
+                    f"{me['role']}")
+        st.caption("Reads: " + ", ".join(me["groups"])
+                   + ("" if me["database"] else " · no company database"))
+        if st.button("Sign out", width="stretch"):
+            sign_out()
+
     # Section 8: conversations live on the server, so they can be listed and reopened
     st.markdown("### Conversations")
     if st.button("➕ New conversation", width="stretch"):
@@ -301,28 +357,36 @@ with st.sidebar:
 
     st.markdown("### Knowledge Base")
     supported = info["supported_types"]
-    uploads = st.file_uploader(
-        "Upload documents",
-        type=[t.lstrip(".") for t in supported],
-        accept_multiple_files=True,
-        label_visibility="collapsed",
-    )
+    uploads, group = None, "everyone"
+    if can_upload:
+        uploads = st.file_uploader(
+            "Upload documents",
+            type=[t.lstrip(".") for t in supported],
+            accept_multiple_files=True,
+            label_visibility="collapsed",
+        )
+        if me is not None:  # Section 11: who in the tenant may read what is uploaded
+            group = st.selectbox("Who may read them", me["groups"],
+                                 help="everyone in your tenant, or only one of your groups")
+    else:
+        st.caption("Only your tenant's admins add documents.")
 
-    if st.button("Process Documents", type="primary", width="stretch"):
+    if can_upload and st.button("Process Documents", type="primary", width="stretch"):
         if uploads:
             files = [(upload.name, upload.getvalue()) for upload in uploads]
         else:  # nothing uploaded → send the sample documents
             files = [(path.name, path.read_bytes()) for path in sorted(SAMPLE_DIR.iterdir())
                      if path.suffix.lower() in supported]
         try:
-            st.session_state.processed = process(client, files)
+            st.session_state.processed = process(client, files, group)
         except api.ApiError as error:  # e.g. 413: over the server's MAX_UPLOAD_MB
             st.session_state.upload_error = error.message
         st.rerun()
 
-    if not uploads:
+    if can_upload and not uploads:
         st.caption("No files selected? **Process Documents** loads the sample documents.")
-    st.caption(f"Up to {info['max_upload_mb']} MB per file (the API's limit).")
+    if can_upload:
+        st.caption(f"Up to {info['max_upload_mb']} MB per file (the API's limit).")
     if job := st.session_state.pop("processed", None):
         st.success(f"✓ {job['chunks']} chunks from {len(job['files'])} file(s)")
         for result in job["files"]:
@@ -331,9 +395,13 @@ with st.sidebar:
     if message := st.session_state.pop("upload_error", None):
         st.error(message)
 
-    files = [d["source"] for d in kb["documents"]]
-    for name in files:
-        st.markdown(f'<div class="kb-file">📄 {html.escape(name)}</div>', unsafe_allow_html=True)
+    files = sorted({d["source"] for d in kb["documents"]})
+    for doc in kb["documents"]:
+        locked = doc.get("group") not in (None, "everyone")  # Section 11: a group's only
+        st.markdown(f'<div class="kb-file">{"🔒" if locked else "📄"} '
+                    f'{html.escape(doc["source"])}'
+                    + (f' · {html.escape(doc["group"])}' if locked else "") + '</div>',
+                    unsafe_allow_html=True)
     st.metric("Document chunks", kb["total_chunks"])
 
     # Metadata filter: search only the chosen files (none chosen = search everything)
@@ -351,7 +419,9 @@ with st.sidebar:
         st.caption(f"Conversations: `{server['session_store']}`  \nMemory: `{server['memory']}`")
         st.caption(f"Web search: `{server['web_search']}`  \n"
                    f"Company database: `{server['sql_database']}`")
-        if st.button("🗑️ Clear knowledge base", width="stretch"):
+        if me is not None:
+            st.caption(f"Users: `{server.get('auth', 'on')}`")
+        if can_upload and st.button("🗑️ Clear knowledge base", width="stretch"):
             client.clear()  # DELETE /documents
             st.rerun()
 

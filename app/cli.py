@@ -46,6 +46,16 @@ DocuMind command line.
     uv run python -m app.cli ask "Which office's engagement score fell?" --trace  # a chart
     uv run python -m app.cli ask "Revenue in Europe in Q3?" --content-type table   # tables only
     uv run python -m app.cli ask "How much did Sales spend on travel?" --trace    # CSV → SQL
+
+    Section 11: users and tenants (AUTH=on in .env). Each user sees only their tenant's
+    documents, in their groups:
+    uv run python -m app.cli users demo              # alice, bob (northwind), carol (bramblewood)
+    uv run python -m app.cli ingest data/tenants/northwind_hr --tenant northwind --group hr
+    uv run python -m app.cli ingest data/tenants/bramblewood --tenant bramblewood
+    uv run python -m app.cli stats                   # chunks per tenant and group
+    uv run python -m app.cli ask "What are the salary bands?" --as northwind:alice  # hr
+    uv run python -m app.cli ask "What are the salary bands?" --as northwind:bob    # not hr
+    uv run python -m app.cli ask "How many days of annual leave?" --as bramblewood:carol
 """
 
 import argparse
@@ -53,6 +63,7 @@ import sqlite3
 import sys
 from collections import Counter
 
+from app.auth import User, UserStore, allowed_routes, issue_token, scoped
 from app.config import ROOT, get_settings
 from app.generation.prompts import PROMPT_DIR, load_prompt, versions
 from app.generation.streaming import stream_graph
@@ -86,13 +97,15 @@ def format_sources(documents) -> str:
     )
 
 
-def cmd_ingest(path: str) -> None:
+def cmd_ingest(path: str, tenant: str | None = None, group: str = "everyone") -> None:
     settings = get_settings()
     vector_store = get_vector_store(settings, get_embeddings(settings))
     if settings.image_descriptions == "llm":
         print("🖼️  Describing images with a vision model: one call per image (Section 10)")
-    count = ingest(path, vector_store, settings)
-    print(f"✅ Stored {count} chunks from {path} (strategy: {settings.chunk_strategy}"
+    tenant = tenant or settings.default_tenant
+    count = ingest(path, vector_store, settings, tenant=tenant, group=group)
+    print(f"✅ Stored {count} chunks from {path} for {tenant} · group {group}"
+          f" (strategy: {settings.chunk_strategy}"
           f", context: {settings.contextual_chunks}, PDFs: {settings.pdf_parser}"
           f", images: {settings.image_descriptions})")
 
@@ -116,8 +129,9 @@ def cmd_inspect(path: str, limit: int = 5, content_type: str | None = None) -> N
 
 def print_step(node: str, update: dict) -> None:
     """--trace: show what one graph node did."""
-    if node == "route":
-        print(f"  route      → {update['route']}")
+    if node == "route":  # the reason too, e.g. "(database is not allowed for this user)"
+        reason = (update.get("actions") or [""])[0].partition("(")[2].rstrip(")")
+        print(f"  route      → {update['route']}" + (f"  ({reason})" if reason else ""))
     elif node == "transform":
         print(f"  transform  → {len(update['queries'])} search queries")
         for q in update["queries"]:
@@ -145,12 +159,15 @@ def print_step(node: str, update: dict) -> None:
               f"{len(citations)} citations ({verified} quotes verified)")
 
 
-def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False) -> str:
+def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
+            routes=None) -> str:
     """Send one message through the graph, print the reply, and return it."""
     graph = graph or create_graph(get_settings())
     state = {"question": question, "history": history or []}
     if filters:
         state["filters"] = filters  # search only chunks with this metadata
+    if routes is not None:
+        state["routes"] = routes  # Section 11: --as a user of another tenant: no database
     if trace:
         print("\n🔍 Trace")
     shown = ""  # the part of the reply already printed
@@ -185,14 +202,18 @@ def print_memory(memory: ConversationMemory, session: Session, history) -> None:
           f"~{count_tokens(history)}/{memory.max_tokens} tokens")
 
 
-def cmd_chat(filters=None, settings=None, trace=False, session_id=None) -> None:
+def cmd_chat(filters=None, settings=None, trace=False, session_id=None,
+             user: User | None = None) -> None:
     settings = settings or get_settings()
     graph = create_graph(settings)  # build once, reuse for every message
     # Section 8: the conversation is kept in SESSION_STORE, not in a Python list, so it
     # survives quitting and can be resumed (and read by the API: the same store).
     memory = ConversationMemory.from_settings(settings, get_llm(settings))
     try:
-        session = memory.load(session_id) if session_id else memory.start()
+        session = memory.load(session_id) if session_id else memory.start(
+            owner=user.id if user else "")
+        if user is not None and session.owner != user.id:
+            raise SessionNotFound(session_id)  # Section 11: only your own conversations
     except SessionNotFound:
         sys.exit(f"❌ No saved conversation {session_id}. See: uv run python -m app.cli sessions")
     print("DocuMind is ready. Chat, or ask about your documents (type 'exit' to quit).")
@@ -200,6 +221,7 @@ def cmd_chat(filters=None, settings=None, trace=False, session_id=None) -> None:
           + (f" · resuming {len(session.messages)} messages" if session.messages else ""))
     if filters:
         print(f"Searching only: {filters}")
+    routes = allowed_routes(user, settings.default_tenant)
     while (question := input("\n🧑 You: ").strip()).lower() not in {"exit", "quit"}:
         if question:
             session = memory.load(session.id)
@@ -207,7 +229,7 @@ def cmd_chat(filters=None, settings=None, trace=False, session_id=None) -> None:
             if trace:
                 print("\n🧠 Memory")
                 print_memory(memory, session, history)
-            answer = cmd_ask(question, graph, history, filters, trace)
+            answer = cmd_ask(question, graph, history, filters, trace, routes)
             memory.remember(session.id, question, answer)
             if memory.compact(session.id) and trace:  # long? fold the oldest into a summary
                 print("\n🧠 Summarized the older messages (the next prompt gets the summary)")
@@ -264,9 +286,11 @@ def cmd_stats() -> None:
     metadatas = stored_metadatas(get_vector_store(settings, get_embeddings(settings)))
     print(f"{settings.vector_store} · collection '{settings.collection_name}' · "
           f"{len(metadatas)} chunks")
-    for source in sorted({m.get("source", "unknown") for m in metadatas}):
-        count = sum(m.get("source", "unknown") == source for m in metadatas)
-        print(f"  {count:4}  {source}")
+    # Section 11: per tenant and group. "-" = stored before Section 11: re-ingest it
+    counts = Counter((m.get("tenant", "-"), m.get("group", "-"), m.get("source", "unknown"))
+                     for m in metadatas)
+    for (tenant, group, source), count in sorted(counts.items()):
+        print(f"  {count:4}  {tenant:12} {group:10} {source}")
 
 
 def cmd_reset() -> None:
@@ -309,6 +333,69 @@ def cmd_serve(host: str, port: int, reload: bool) -> None:
     uvicorn.run("app.api.main:app", host=host, port=port, reload=reload)
 
 
+def cmd_users(args) -> None:
+    """Section 11: users, their API keys and tokens. No OpenAI key needed."""
+    import secrets
+
+    settings = get_settings()
+    if args.action == "secret":  # for JWT_SECRET in .env
+        print(secrets.token_urlsafe(48))
+        return
+    store = UserStore.from_settings(settings)
+    if args.action == "list":
+        for u in store.list(args.tenant):
+            print(f"  {u.id:24} {u.role:7} groups: {', '.join(u.can_read())}")
+        return
+    if args.action == "demo":  # the course's example users
+        people = [("northwind", "alice", "admin", ["hr"]), ("northwind", "bob", "member", []),
+                  ("bramblewood", "carol", "admin", [])]
+        for tenant, name, role, groups in people:
+            user = store.add(tenant, name, role, groups)
+            print(f"  {user.id:18} {role:7} {', '.join(user.can_read()):16} "
+                  f"key: {store.new_key(user.id)}")
+        print("\nKeys are shown ONCE (only their hashes are stored). Keep them somewhere safe.")
+        return
+    if not args.user:
+        sys.exit("❌ Name the user, e.g. northwind:alice (add: --tenant northwind alice)")
+    if args.action == "add":
+        tenant = args.tenant or settings.default_tenant
+        user = store.add(tenant, args.user.split(":")[-1], args.role, args.groups or [])
+        print(f"✅ {user.id} · {user.role} · groups: {', '.join(user.can_read())}")
+        print(f"🔑 API key (shown once): {store.new_key(user.id)}")
+        return
+    user = store.get(args.user)
+    if user is None:
+        sys.exit(f"❌ No user {args.user}. See: uv run python -m app.cli users list")
+    if args.action == "key":
+        print(f"🔑 New API key for {user.id} (shown once): {store.new_key(user.id)}")
+    elif args.action == "revoke":
+        print(f"🗑️  Revoked {store.revoke_keys(user.id)} key(s) of {user.id}")
+    elif args.action == "remove":
+        store.remove(user.id)
+        print(f"🗑️  Removed {user.id} and their keys")
+    elif args.action == "token":
+        if settings.jwt_secret is None:
+            sys.exit("❌ Set JWT_SECRET in .env first: uv run python -m app.cli users secret")
+        token, seconds = issue_token(user, settings.jwt_secret.get_secret_value(),
+                                     settings.jwt_minutes)
+        print(f"{token}\n\nValid {seconds // 60} minutes. "
+              "curl ... -H \"Authorization: Bearer <token>\"")
+
+
+def acting_user(args, settings) -> User | None:
+    """--as USER: ask as that user, with their scope. AUTH=on requires it."""
+    if not getattr(args, "as_user", None):
+        if settings.auth == "on":
+            sys.exit("❌ AUTH=on: every search needs a user's scope. Add --as northwind:alice "
+                     "(see: uv run python -m app.cli users list)")
+        return None
+    user = UserStore.from_settings(settings).get(args.as_user)
+    if user is None:
+        sys.exit(f"❌ No user {args.as_user}. See: uv run python -m app.cli users list")
+    print(f"👤 As {user.id} · {user.role} · reads: {', '.join(user.can_read())}")
+    return user
+
+
 def filters_from(args) -> dict:
     """--source / --file-type / --content-type flags → the neutral filter dict of the graph."""
     filters = {}
@@ -326,6 +413,9 @@ def add_filter_flags(parser) -> None:
     parser.add_argument("--file-type", nargs="+", help="search only these types, e.g. pdf docx")
     parser.add_argument("--content-type", nargs="+", choices=CONTENT_TYPES,
                         help="search only text, tables or image descriptions (Section 10)")
+    parser.add_argument("--as", dest="as_user", metavar="USER",
+                        help="ask as this user, e.g. northwind:bob: only what they may read "
+                             "(Section 11)")
 
 
 def add_retrieval_flags(parser) -> None:
@@ -363,6 +453,9 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     ingest_parser = commands.add_parser("ingest", help="load documents into the vector store")
     ingest_parser.add_argument("path", nargs="?", default=str(ROOT / "data" / "sample"))
+    ingest_parser.add_argument("--tenant", help="whose documents (default: DEFAULT_TENANT)")
+    ingest_parser.add_argument("--group", default="everyone",
+                               help="who in the tenant may read them (default: everyone)")
     inspect_parser = commands.add_parser("inspect", help="show the chunks, without storing")
     inspect_parser.add_argument("path", nargs="?", default=str(ROOT / "data" / "sample"))
     inspect_parser.add_argument("-n", "--limit", type=int, default=5, help="chunks to print")
@@ -382,6 +475,13 @@ def main() -> None:
     db_parser.add_argument("sql", nargs="?", help="a SELECT to run (default: show the tables)")
     db_parser.add_argument("--rebuild", action="store_true",
                            help="recreate it from data/database/ (northwind.sql + CSVs)")
+    users_parser = commands.add_parser("users", help="users, API keys, tokens (Section 11)")
+    users_parser.add_argument("action", choices=["list", "add", "key", "revoke", "remove",
+                                                 "token", "demo", "secret"])
+    users_parser.add_argument("user", nargs="?", help="e.g. northwind:alice (add: alice)")
+    users_parser.add_argument("--tenant", help="add: the tenant · list: only this tenant")
+    users_parser.add_argument("--role", choices=["admin", "member"], default="member")
+    users_parser.add_argument("--groups", nargs="+", help="add: e.g. hr finance")
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
@@ -395,14 +495,21 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "ingest":
-        cmd_ingest(args.path)
+        cmd_ingest(args.path, args.tenant, args.group)
     elif args.command == "inspect":
         cmd_inspect(args.path, args.limit, args.content_type)
     elif args.command == "ask":
-        graph = create_graph(settings_from(args))
-        cmd_ask(args.question, graph, filters=filters_from(args), trace=args.trace)
+        settings = settings_from(args)
+        user = acting_user(args, settings)  # Section 11: --as
+        graph = create_graph(settings)
+        cmd_ask(args.question, graph, filters=scoped(filters_from(args), user),
+                trace=args.trace, routes=allowed_routes(user, settings.default_tenant))
     elif args.command == "chat":
-        cmd_chat(filters_from(args), settings_from(args), args.trace, args.session)
+        settings = settings_from(args)
+        user = acting_user(args, settings)
+        cmd_chat(scoped(filters_from(args), user), settings, args.trace, args.session, user)
+    elif args.command == "users":
+        cmd_users(args)
     elif args.command == "sessions":
         cmd_sessions(args.id)
     elif args.command == "db":

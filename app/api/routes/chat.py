@@ -29,7 +29,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.api.deps import ChatServiceDep
+from app.api.deps import ChatServiceDep, UserDep
 from app.api.errors import error_body, to_api_error
 from app.api.schemas import ChatRequest, ChatResponse
 
@@ -46,9 +46,10 @@ def sse(event: str, data: dict) -> str:
 # FastAPI runs a plain `def` route in a worker thread, so one slow answer doesn't
 # freeze the server for everyone else. (An `async def` route doing blocking work would.)
 @router.post("/chat", response_model=ChatResponse)
-def chat(body: ChatRequest, service: ChatServiceDep, background: BackgroundTasks) -> ChatResponse:
+def chat(body: ChatRequest, service: ChatServiceDep, user: UserDep,
+         background: BackgroundTasks) -> ChatResponse:
     """Answer one message. The client waits until the whole answer is ready."""
-    response = service.answer(body)
+    response = service.answer(body, user)  # Section 11: searches only what `user` may read
     background.add_task(service.compact, body)  # Section 8: after the response is sent
     return response
 
@@ -56,10 +57,10 @@ def chat(body: ChatRequest, service: ChatServiceDep, background: BackgroundTasks
 @router.post("/chat/stream", response_class=StreamingResponse,
              responses={200: {"content": {"text/event-stream": {}},
                               "description": "Server-Sent Events: step, token, done or error"}})
-def chat_stream(body: ChatRequest, service: ChatServiceDep, request: Request):
+def chat_stream(body: ChatRequest, service: ChatServiceDep, user: UserDep, request: Request):
     """Answer one message, streaming each step and each new piece of text as it happens."""
 
-    pieces = service.stream(body)  # a bad option fails here: a normal 4xx response
+    pieces = service.stream(body, user)  # a bad option fails here: a normal 4xx response
 
     def events() -> Iterator[str]:
         try:

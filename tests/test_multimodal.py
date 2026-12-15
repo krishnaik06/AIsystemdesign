@@ -200,7 +200,7 @@ def test_load_options_follow_the_settings_and_make_no_model_until_needed(monkeyp
     settings = Settings(_env_file=None, pdf_parser="text", image_descriptions="off")
     options = load_options(settings)
     assert options.pdf_parser == "text" and options.describe is None
-    assert options.image_dir == ROOT / "storage" / "images"
+    assert options.image_dir == ROOT / "storage" / "images" / "northwind"  # Section 11: a tenant's
     on = settings.model_copy(update={"image_descriptions": "llm", "vision_model": "gpt-4o"})
     assert load_options(on).describe is not None  # made, not called: still no model
     assert load_options(on, describe_images=False).describe is None  # `inspect` is free
@@ -217,7 +217,8 @@ def test_ingest_stores_text_tables_and_figures_once(settings, tmp_path, monkeypa
     assert len(stored) == count
     assert sorted(m["content_type"] for m in stored if m["content_type"] != "text") \
         == ["image", "image", "table", "table"]
-    assert (tmp_path / "storage" / "images" / "northwind_annual_report_2026-p3-2.png").exists()
+    assert (tmp_path / "storage" / "images" / "northwind"  # Section 11: the tenant's folder
+            / "northwind_annual_report_2026-p3-2.png").exists()
 
 
 def test_search_can_be_limited_to_tables(settings):
@@ -333,8 +334,8 @@ def test_sources_say_what_kind_of_passage_they_are(settings, tmp_path):
 
 
 def test_images_are_served_and_nothing_else_is(settings, tmp_path):
-    (tmp_path / "images").mkdir()
-    (tmp_path / "images" / "r-p2-1.png").write_bytes(png(120, 120))
+    (tmp_path / "images" / "northwind").mkdir(parents=True)  # Section 11: the tenant's folder
+    (tmp_path / "images" / "northwind" / "r-p2-1.png").write_bytes(png(120, 120))
     (tmp_path / "secret.png").write_bytes(b"not for you")
     with api_client(settings, tmp_path, []) as client:
         response = client.get("/images/r-p2-1.png")

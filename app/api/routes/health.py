@@ -13,15 +13,16 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api.deps import DocumentServiceDep, SessionServiceDep
+from app.api.deps import DocumentServiceDep, ServicesDep, SessionServiceDep
 from app.api.schemas import Health, Readiness
 
 router = APIRouter(prefix="/health", tags=["health"])
 
 
 @router.get("", response_model=Health)
-def health() -> Health:
-    return Health(version=__version__)
+def health(services: ServicesDep) -> Health:
+    # auth: so a client knows whether to ask for a key before anything else (Section 11)
+    return Health(version=__version__, auth=services.settings.auth)
 
 
 @router.get("/ready", response_model=Readiness, responses={503: {"model": Readiness}})

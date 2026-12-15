@@ -8,7 +8,8 @@ create_app() puts the pieces together:
     lifespan      build the services ONCE at startup (graph, vector store, OpenAI client)
     middleware    give every request an id (X-Request-ID) and log how long it took
     errors        every failure → one JSON shape (errors.py)
-    routes        /health (open) · /chat, /sessions, /documents, /jobs, /info (API_KEY)
+    routes        /health (open) · /chat, /sessions, /documents, /jobs, /info, /me
+                  (signed in: Section 11) · /auth/token (your API key → a token)
 """
 
 import logging
@@ -19,9 +20,9 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 
 from app import __version__
-from app.api.deps import require_api_key
+from app.api.deps import current_user
 from app.api.errors import add_error_handlers
-from app.api.routes import chat, documents, health, info, sessions
+from app.api.routes import auth, chat, documents, health, info, sessions
 from app.api.services import Services, build_services
 from app.config import get_settings
 
@@ -53,13 +54,15 @@ def create_app(services: Services | None = None) -> FastAPI:
         response = await call_next(request)
         ms = (time.perf_counter() - start) * 1000  # streams: time until the first byte
         response.headers["X-Request-ID"] = request.state.request_id
-        log.info("%s %s %s %d %.0fms", request.state.request_id, request.method,
-                 request.url.path, response.status_code, ms)
+        log.info("%s %s %s %d %.0fms %s", request.state.request_id, request.method,
+                 request.url.path, response.status_code, ms,
+                 getattr(request.state, "user", "-"))  # Section 11: who asked
         return response
 
     add_error_handlers(app)
     app.include_router(health.router)
-    protected = [Depends(require_api_key)]
+    app.include_router(auth.router)  # checks the API key itself, to hand out tokens
+    protected = [Depends(current_user)]  # Section 11: signed in (AUTH=off: API_KEY)
     app.include_router(chat.router, dependencies=protected)
     app.include_router(sessions.router, dependencies=protected)
     app.include_router(documents.router, dependencies=protected)

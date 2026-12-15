@@ -2,6 +2,7 @@ from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.vectorstores import VectorStore, VectorStoreRetriever
 
+from app.auth.access import SCOPE_KEYS
 from app.config import Settings
 from app.retrieval.filters import Filters, to_native_filter
 from app.retrieval.hybrid import HybridRetriever
@@ -18,7 +19,8 @@ def make_retriever(vector_store: VectorStore, settings: Settings) -> HybridRetri
     Fetching more than we need is deliberate: the reranker then picks the best `top_k`.
     """
     return HybridRetriever(vector_store=vector_store, k=settings.fetch_k,
-                           mode=settings.retrieval_mode)
+                           mode=settings.retrieval_mode,
+                           required=SCOPE_KEYS if settings.auth == "on" else ())
 
 
 def retrieve(

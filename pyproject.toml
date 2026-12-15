@@ -1,6 +1,6 @@
 [project]
 name = "documind"
-version = "0.3.0"
+version = "0.4.0"
 description = "DocuMind: a RAG chatbot built step by step in the AI System Design course"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,6 +17,7 @@ dependencies = [
     "pdfplumber>=0.11",
     "pillow>=11",
     "pydantic-settings>=2.3",
+    "pyjwt>=2.9",  # Section 11: signed login tokens (JWT)
     "pypdf>=7.3.1",
     "python-docx>=1.2.0",
     "python-dotenv>=1.2.4",

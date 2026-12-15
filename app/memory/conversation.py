@@ -40,8 +40,8 @@ class ConversationMemory:
         return cls(get_session_store(settings), llm, max_tokens=settings.history_max_tokens,
                    summarize_after=settings.summarize_after, keep_recent=settings.keep_recent)
 
-    def start(self, title: str = "") -> Session:
-        return self.store.create(title)
+    def start(self, title: str = "", owner: str = "") -> Session:
+        return self.store.create(title, owner)
 
     def load(self, session_id: str) -> Session:
         session = self.store.get(session_id)

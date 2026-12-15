@@ -239,12 +239,12 @@ def test_upload_ingests_in_the_background_then_chat_finds_it(api_settings, tmp_p
         job = client.get(f"/jobs/{job['id']}").json()
         assert job["status"] == "done" and job["chunks"] > 0
         assert client.get("/documents").json()["documents"] == [
-            {"source": "leave.md", "chunks": job["chunks"]}]
+            {"source": "leave.md", "chunks": job["chunks"], "group": "everyone"}]
 
         body = client.post("/chat", json={"message": "How much leave?"}).json()
     assert body["sources"][0]["source"] == "leave.md"
     assert body["citations"][0]["verified"] is True
-    assert (tmp_path / "uploads" / "leave.md").exists()  # the original is kept
+    assert (tmp_path / "uploads" / "northwind" / "leave.md").exists()  # the original is kept
 
 
 def test_unsupported_type_is_refused_and_nothing_is_saved(api_settings, tmp_path):
@@ -273,7 +273,7 @@ def test_a_file_name_cannot_escape_the_upload_folder(api_settings, tmp_path):
                                files=[("files", ("../../evil.md", HANDBOOK, "text/markdown"))])
     assert response.status_code == 202
     assert response.json()["files"][0]["name"] == "evil.md"
-    assert (tmp_path / "uploads" / "evil.md").exists()
+    assert (tmp_path / "uploads" / "northwind" / "evil.md").exists()  # the tenant's folder
     assert not (tmp_path / "evil.md").exists()
 
 
@@ -313,7 +313,8 @@ def test_the_module_app_has_every_endpoint():
     # importing app.api.main builds the app but not the services: no API key needed
     assert set(module_app.openapi()["paths"]) == {
         "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}",
-        "/info", "/sessions", "/sessions/{session_id}", "/images/{name}"}
+        "/info", "/sessions", "/sessions/{session_id}", "/images/{name}",
+        "/auth/token", "/me"}
 
 
 def test_docs_example_body_has_no_filters(api_settings):

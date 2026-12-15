@@ -16,27 +16,36 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 10 · Multi-modal and multi-source RAG"
-BRANCH = "10-multimodal-rag"
-PREVIOUS = "09-agentic-rag"  # the branch before this one (None: this is the first)
+SECTION = "Section 11 · Users and tenants"
+BRANCH = "11-multi-tenant"
+PREVIOUS = "10-multimodal-rag"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
-    ("Files", ".md .pdf .docx .html .csv\n+ .png .jpg (Section 10)", True),
-    ("Loaders", "PDFs: text + tables\n+ images → descriptions", True),
-    ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", True),
+    ("Files", ".md .pdf .docx .html .csv\n.png .jpg · uploaded by an admin", True),
+    ("Loaders", "PDFs: text + tables\n+ images → descriptions", False),
+    ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", False),
     ("Context", "optional: title › section\nor an LLM sentence", False),
-    ("Embeddings", "providers/\nembeddings.py", False),
-    ("Vector store", "Chroma or Qdrant\nUUID ids", False),
+    ("Stamp", "+ tenant and group\non every chunk", True),
+    ("Vector store", "Chroma or Qdrant\nids include the tenant", True),
 ]
 QUERY = [
-    ("Question", "UI → POST /chat/stream\n+ session_id + options", False),
-    ("Memory", "summary + latest messages\nwithin the token budget", False),
-    ("Route", "router v3: documents (+ reports)\n· database (+ claims, budgets)", True),
-    ("Search", "text, tables and figures\nor SQL over more tables", True),
+    ("Question", "UI → POST /chat/stream\n+ a token or API key", True),
+    ("Who?", "the user: tenant,\nrole, groups", True),
+    ("Memory", "only the user's\nown conversations", True),
+    ("Route", "router v3 · the database\nonly for its tenant", True),
+    ("Search", "+ tenant and group filter,\ninside the database", True),
     ("Grade", "relevant? no → retry,\nthen fall back to the web", False),
-    ("Generator", "rag_answer v3: any source\n→ RagAnswer (JSON)", False),
-    ("Answer", "streamed · quotes checked\n+ 📊 tables, 🖼️ the picture", True),
+    ("Answer", "streamed · quotes checked\nfrom what they may read", False),
+]
+# Section 11: what decides what one user can find.
+TENANCY = [
+    ("Sign in", "API key → POST /auth/token\n→ a JWT (JWT_MINUTES)", True),
+    ("Who", "current_user(): the token,\nor the key's hash", True),
+    ("Scope", "tenant = theirs ·\ngroup in their groups", True),
+    ("Filter", "inside the vector store:\nbefore ranking", True),
+    ("Fail closed", "no scope → the search\nis refused (AUTH=on)", True),
+    ("Their data", "chunks · sessions · jobs\n· images · the database", True),
 ]
 # Section 10: one PDF page becomes three kinds of chunk.
 MULTIMODAL = [
@@ -74,16 +83,16 @@ AGENT = [
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES: set[str] = {"route", "database"}  # new prompts, a bigger schema
+GOLD_NODES: set[str] = {"route", "agent", "tools"}  # only the routes and tools a user may use
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
     ("Streamlit UI", "ui/streamlit_app.py\n→ ui/client.py (httpx)", False),
-    ("Middleware", "X-Request-ID · timing log\n· errors → one JSON shape", False),
-    ("Routes", "/chat/stream · /documents\n+ GET /images (Section 10)", True),
-    ("Services", "ChatService · SessionService\n→ ConversationMemory", False),
+    ("Middleware", "X-Request-ID · timing log\n+ who asked", True),
+    ("Who", "current_user(): Bearer token\nor X-API-Key → User", True),
+    ("Routes", "/chat/stream · /documents\n+ /auth/token · /me", True),
+    ("Services", "every call takes the user\n→ their scope (access.py)", True),
     ("Graph", "ORCHESTRATION\nworkflow or agent", False),
-    ("Tools", "app/tools/: web search\n· SQLite + CSV tables", True),
 ]
 
 MODULES = [
@@ -115,6 +124,11 @@ MODULES = [
     ("Web search", "app/tools/web.py", "duckduckgo · tavily → Documents"),
     ("Database", "app/tools/database.py", "Read-only behind 4 walls · + CSV files as tables"),
     ("Agent tools", "app/tools/agent.py", "The 3 sources as LangChain tools (+ artifacts)"),
+    ("Users", "app/auth/users.py", "Tenants, users, roles, groups · API keys (hashed)"),
+    ("Tokens", "app/auth/tokens.py", "Signed JWTs: who you are, for JWT_MINUTES"),
+    ("Access", "app/auth/access.py", "The scope filter every search gets · routes · roles"),
+    ("Auth routes", "app/api/routes/auth.py", "POST /auth/token (key → token) · GET /me"),
+    ("Tenant data", "data/tenants/", "Northwind HR-only bands · a second company"),
     ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
     ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
     ("New prompts", "prompts/", "describe_image v1 · router v3 · sql v2 · agent v2"),
@@ -122,10 +136,10 @@ MODULES = [
     ("API routes", "app/api/routes/", "chat (JSON + SSE), sessions, documents + jobs, health"),
     ("API schemas", "app/api/schemas.py", "Every request and response body, validated"),
     ("API services", "app/api/services.py", "The work behind the routes: no HTTP inside"),
-    ("API wiring", "app/api/deps.py", "Hands each route its service · X-API-Key check"),
+    ("API wiring", "app/api/deps.py", "Hands each route its service · current_user()"),
     ("API errors", "app/api/errors.py", "Every failure → {error: {code, message, request_id}}"),
     ("API info", "app/api/routes/info.py", "GET /info: settings, menus, prompts, graph"),
-    ("CLI", "app/cli.py", "ask, chat (--agent, --trace), db, sessions, ingest, serve"),
+    ("CLI", "app/cli.py", "ask --as USER, users, ingest --tenant --group, db, serve"),
     ("Memory view", "ui/memory_view.py", "🧠 Memory: what the model sees of this conversation"),
     ("UI", "ui/streamlit_app.py", "This app: input and output only, over HTTP"),
     ("UI client", "ui/client.py", "Every call the UI makes: one method per endpoint"),
@@ -135,19 +149,17 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Up to Section 9 a PDF was a stream of words: tables came out as loose numbers, and
-charts were invisible.** Section 10 reads what is on the page, and puts more data where
-it belongs.
+**Up to Section 10 everyone saw everything: one company, no accounts.** Section 11 serves
+many companies (tenants) from one deployment, and each person sees only what they may.
 
-- **Tables** (`PDF_PARSER=layout`): pdfplumber finds them by their layout. Each one is
-  stored as a Markdown table with its caption, in its own chunk, split only between rows.
-- **Images** (`IMAGE_DESCRIPTIONS=llm`): a vision model describes every chart, diagram or
-  image file at ingestion. The description is searched; the UI shows the picture itself.
-- **More data, in SQL:** every CSV in `data/database/` becomes a table (expense claims,
-  budgets). The schema now lists each column's values, so the SQL matches them.
-- **Many sources, one answer:** text, tables, figures, SQL rows and web pages all become
-  cited passages. The agent can combine them for a question with several parts.
-- **GraphRAG** is explained, with a small demo: `scripts/graphrag_demo.py`.
+- **Who:** every user has their own API key (stored hashed). The UI trades it for a
+  short-lived signed token (JWT) at `POST /auth/token`. `AUTH=on` turns this on.
+- **Tenant and group on every chunk:** set at ingestion. A search gets the user's scope
+  (their tenant, their groups) as a filter INSIDE the vector store, before ranking.
+- **Fail closed:** with `AUTH=on`, a search without that scope is refused, not run.
+- **Everything else too:** conversations belong to their user, upload jobs and images to
+  their tenant, and the company database only to its own tenant.
+- **Roles:** admins add and remove their tenant's documents; members ask.
 """
 
 
@@ -211,6 +223,11 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Users and tenants: what one user can find (Section 11)")
+    st.graphviz_chart(pipeline_dot(TENANCY, "EVERY REQUEST · AUTH=on"), width="stretch")
+    st.caption("The scope is added by the server, never sent by the client: a request that "
+               "sets tenant or group in its filters is refused (403).")
 
     st.markdown("#### Multi-modal ingestion: what is on a PDF page (Section 10)")
     st.graphviz_chart(pipeline_dot(MULTIMODAL, "INGESTION · PDF_PARSER=layout · "
@@ -294,6 +311,7 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
          f"relevance {server['min_relevance']}" if options["reranker"] == "llm"
          else "LLM decides"),
         ("API key", "required" if info["api_key_required"] else "off (local use)"),
+        ("Users", server.get("auth", "off")),
         ("Upload limit", f"{info['max_upload_mb']} MB"),
         ("Upload folder", server["upload_dir"]),
         ("Conversations", server["session_store"]),

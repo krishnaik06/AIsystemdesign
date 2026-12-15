@@ -128,6 +128,9 @@ class HybridRetriever(BaseRetriever):
     vector_store: VectorStore
     k: int = 20
     mode: Literal["vector", "hybrid"] = "hybrid"
+    # Section 11, fail closed: refuse any search whose filters lack these keys
+    # (AUTH=on: ("tenant", "group")). Forgetting the scope raises, it never searches all.
+    required: tuple[str, ...] = ()
     _corpus: Corpus = PrivateAttr()
     _bm25: BM25 | None = PrivateAttr(default=None)
     _bm25_version: int = PrivateAttr(default=-1)
@@ -146,6 +149,9 @@ class HybridRetriever(BaseRetriever):
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun,
         filters: Filters | None = None,
     ) -> list[Document]:
+        missing = [key for key in self.required if key not in (filters or {})]
+        if missing:
+            raise PermissionError(f"search refused: no {' or '.join(missing)} filter")
         native = to_native_filter(self.vector_store, filters)
         search_kwargs = {"filter": native} if native is not None else {}
         by_meaning = self.vector_store.similarity_search(query, k=self.k, **search_kwargs)

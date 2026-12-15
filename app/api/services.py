@@ -9,6 +9,9 @@ A route never builds an LLM or opens a database: it is handed a service (deps.py
 A service never builds its providers: it is handed them here, in build_services().
 That is dependency injection, and it is why the tests can run the whole API with a
 fake LLM and an in-memory vector store: they hand in different providers.
+
+Section 11: every method that reads or changes data takes the USER (None = AUTH=off).
+The rules of what a user may see are in app/auth/access.py; the services apply them.
 """
 
 import logging
@@ -20,6 +23,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.vectorstores import VectorStore
@@ -45,14 +49,16 @@ from app.api.schemas import (
     SessionOut,
     SourceOut,
     StoredMessageOut,
+    UserOut,
 )
+from app.auth import User, UserStore, access_filter, allowed_routes, require_admin, scoped
 from app.config import ROOT, Orchestration, QueryTransform, RetrievalMode, Settings
 from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import graph_from_store
 from app.ingestion.loaders import SUPPORTED
 from app.ingestion.metadata import source_label
-from app.ingestion.pipeline import ingest
+from app.ingestion.pipeline import image_folder, ingest
 from app.memory import ConversationMemory, Session, SessionNotFound
 from app.memory.context import count_tokens
 from app.memory.store import InMemorySessionStore
@@ -61,9 +67,11 @@ from app.providers.llm import get_llm
 from app.providers.vectorstore import (
     clear_vector_store,
     count_chunks,
+    delete_chunks,
     get_vector_store,
     stored_metadatas,
 )
+from app.retrieval.filters import python_filter
 from app.retrieval.reranker import available_rerankers
 
 log = logging.getLogger("documind.api")
@@ -77,8 +85,10 @@ class ChatService:
     """Answer one message: all at once (answer) or piece by piece (stream)."""
 
     def __init__(self, graph, make_graph: Callable[[dict], object] | None = None,
-                 defaults: ChatOptions | None = None, memory: ConversationMemory | None = None):
+                 defaults: ChatOptions | None = None, memory: ConversationMemory | None = None,
+                 database_tenant: str = "northwind"):
         self.graph = graph  # built once at startup, shared by every request
+        self.database_tenant = database_tenant  # Section 11: whose SQL_DATABASE it is
         # Section 8: stored conversations. (Default: kept in RAM, never summarized.)
         self.memory = memory or ConversationMemory(InMemorySessionStore())
         # Section 7: a request may pick other retrieval options (ChatOptions).
@@ -111,7 +121,7 @@ class ChatService:
                     raise ApiError(400, "option_unavailable", str(error)) from error
             return self._graphs[key]
 
-    def history(self, request: ChatRequest) -> list:
+    def history(self, request: ChatRequest, user: User | None = None) -> list:
         """The conversation so far: from the session (Section 8) or sent by the client."""
         if request.session_id is None:
             roles = {"user": HumanMessage, "assistant": AIMessage}
@@ -120,19 +130,21 @@ class ChatService:
             raise ApiError(422, "history_and_session",
                            "Send a session_id or a history, not both: the session has the "
                            "history.")
-        return self.memory.history(self.session(request.session_id))
+        return self.memory.history(self.session(request.session_id, user))
 
-    def session(self, session_id: str) -> Session:
-        try:
-            return self.memory.load(session_id)
-        except SessionNotFound:
-            raise ApiError(404, "session_not_found",
-                           f"No session {session_id}: create one with POST /sessions.") from None
+    def session(self, session_id: str, user: User | None = None) -> Session:
+        return load_own_session(self.memory, session_id, user,
+                                "create one with POST /sessions.")
 
-    def initial_state(self, request: ChatRequest) -> dict:
-        state = {"question": request.message, "history": self.history(request)}
-        if request.filters and request.filters.as_dict():
-            state["filters"] = request.filters.as_dict()
+    def initial_state(self, request: ChatRequest, user: User | None = None) -> dict:
+        state = {"question": request.message, "history": self.history(request, user)}
+        # Section 11: the user's filters + their scope (tenant, groups). AUTH=off: as is.
+        filters = scoped(request.filters.as_dict() if request.filters else None, user)
+        if filters:
+            state["filters"] = filters
+        routes = allowed_routes(user, self.database_tenant)
+        if routes is not None:
+            state["routes"] = routes
         return state
 
     @staticmethod
@@ -178,17 +190,19 @@ class ChatService:
             except Exception:
                 log.exception("summarizing session %s failed", request.session_id[:8])
 
-    def answer(self, request: ChatRequest) -> ChatResponse:
+    def answer(self, request: ChatRequest, user: User | None = None) -> ChatResponse:
         graph = self.graph_for(request)
-        result = graph.invoke(self.initial_state(request))
+        result = graph.invoke(self.initial_state(request, user))
         return self.remember(request, self.to_response(result))
 
-    def stream(self, request: ChatRequest) -> Iterator[tuple[str, dict]]:
+    def stream(self, request: ChatRequest,
+               user: User | None = None) -> Iterator[tuple[str, dict]]:
         """(event name, data) pairs: step… token… done. routes/chat.py sends them as SSE."""
         # Not a generator itself: a bad option or an unknown session raises HERE, while
         # the route can still answer with a 4xx status. Inside the stream it could only be
         # an error event.
-        return self._events(self.graph_for(request), request, self.initial_state(request))
+        return self._events(self.graph_for(request), request,
+                            self.initial_state(request, user))
 
     def _events(self, graph, request: ChatRequest, state: dict) -> Iterator[tuple[str, dict]]:
         shown = ""
@@ -212,23 +226,40 @@ class ChatService:
 # ---------------------------------------------------------------
 # Sessions (Section 8): the conversations ChatService remembers
 # ---------------------------------------------------------------
+def owner_id(user: User | None) -> str:
+    return user.id if user else ""
+
+
+def load_own_session(memory: ConversationMemory, session_id: str, user: User | None,
+                     hint: str = "") -> Session:
+    """The session, if it is this user's. Someone else's answers 404, exactly like one that
+    doesn't exist: a 403 would confirm that the id is real."""
+    try:
+        session = memory.load(session_id)
+    except SessionNotFound:
+        session = None
+    if session is None or (user is not None and session.owner != user.id):
+        raise ApiError(404, "session_not_found", f"No session {session_id}" +
+                       (f": {hint}" if hint else "."))
+    return session
+
+
 class SessionService:
     """Create, list, read and delete stored conversations. Shares ChatService's memory."""
 
     def __init__(self, memory: ConversationMemory):
         self.memory = memory
 
-    def create(self, title: str = "") -> SessionOut:
-        return self.out(self.memory.start(title))
+    def create(self, title: str = "", user: User | None = None) -> SessionOut:
+        return self.out(self.memory.start(title, owner_id(user)))
 
-    def list(self, limit: int) -> SessionList:
-        return SessionList(sessions=[self.out(s) for s in self.memory.store.list(limit)])
+    def list(self, limit: int, user: User | None = None) -> SessionList:
+        owner = user.id if user else None  # AUTH=off: everyone's (there is one "everyone")
+        return SessionList(sessions=[self.out(s)
+                                     for s in self.memory.store.list(limit, owner=owner)])
 
-    def get(self, session_id: str) -> SessionDetail:
-        try:
-            session = self.memory.load(session_id)
-        except SessionNotFound:
-            raise ApiError(404, "session_not_found", f"No session {session_id}.") from None
+    def get(self, session_id: str, user: User | None = None) -> SessionDetail:
+        session = load_own_session(self.memory, session_id, user)
         window = self.memory.history(session)  # exactly what the next prompt gets
         roles = {"human": "user", "ai": "assistant"}
         return SessionDetail(
@@ -243,7 +274,8 @@ class SessionService:
                 summarize_after=self.memory.summarize_after,
                 keep_recent=self.memory.keep_recent))
 
-    def delete(self, session_id: str) -> None:
+    def delete(self, session_id: str, user: User | None = None) -> None:
+        load_own_session(self.memory, session_id, user)  # 404 unless it's theirs
         if not self.memory.store.delete(session_id):
             raise ApiError(404, "session_not_found", f"No session {session_id}.")
 
@@ -267,6 +299,7 @@ class DocumentService:
         # Jobs live in memory: lost on restart, and not shared between several server
         # processes. Fine for one server; production keeps them in Redis or a database.
         self.jobs: dict[str, Job] = {}
+        self.job_tenants: dict[str, str] = {}  # Section 11: only its tenant may see a job
         self._lock = threading.Lock()  # the background thread and requests share self.jobs
 
     def check(self, filename: str | None, size: int) -> str:
@@ -286,55 +319,82 @@ class DocumentService:
                            f"{name} is over the {self.settings.max_upload_mb} MB limit.")
         return name
 
-    def save(self, name: str, content: bytes) -> Path:
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
-        path = self.upload_dir / name
+    def tenant(self, user: User | None) -> str:
+        return user.tenant if user else self.settings.default_tenant
+
+    def check_upload(self, user: User | None, group: str) -> None:
+        """Section 11: only a tenant's admins add documents, to a group they belong to."""
+        require_admin(user)
+        if user is not None and group not in user.can_read():
+            raise ApiError(403, "forbidden", f"You are not in the group {group!r}: you "
+                                             "could upload to it, but never read it back.")
+
+    def save(self, name: str, content: bytes, user: User | None = None) -> Path:
+        folder = self.upload_dir / self.tenant(user)  # Section 11: a folder per tenant
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
         path.write_bytes(content)  # same name again = replace (and re-ingest) the file
         return path
 
-    def create_job(self, names: list[str]) -> Job:
+    def create_job(self, names: list[str], user: User | None = None) -> Job:
         job = Job(id=uuid.uuid4().hex, status="queued",
                   files=[FileResult(name=name) for name in names])
         with self._lock:
             self.jobs[job.id] = job
+            self.job_tenants[job.id] = self.tenant(user)
         return job
 
-    def run_job(self, job_id: str, paths: list[Path]) -> None:
+    def run_job(self, job_id: str, paths: list[Path], group: str = "everyone") -> None:
         """Ingest each file. Runs after the response is sent (a FastAPI background task)."""
-        job = self.jobs[job_id]
+        job, tenant = self.jobs[job_id], self.job_tenants[job_id]
         job.status = "running"
         for result, path in zip(job.files, paths, strict=True):
             try:
-                result.chunks = ingest(path, self.vector_store, self.settings, self.llm)
+                result.chunks = ingest(path, self.vector_store, self.settings, self.llm,
+                                       tenant=tenant, group=group)
                 job.chunks += result.chunks
             except Exception:  # one bad file must not stop the others
                 log.exception("ingesting %s failed (job %s)", path.name, job_id)
                 result.error = "Could not read or store this file."
         job.status = "failed" if all(f.error for f in job.files) else "done"
 
-    def get_job(self, job_id: str) -> Job:
+    def get_job(self, job_id: str, user: User | None = None) -> Job:
         with self._lock:
             job = self.jobs.get(job_id)
+            if job is not None and self.job_tenants[job_id] != self.tenant(user):
+                job = None  # another tenant's job: as if it didn't exist
         if job is None:
             raise ApiError(404, "job_not_found", f"No ingestion job with id {job_id}.")
         return job
 
-    def list_documents(self) -> DocumentList:
-        counts = Counter(m.get("source", "unknown") for m in stored_metadatas(self.vector_store))
+    def list_documents(self, user: User | None = None) -> DocumentList:
+        """The files this user can search (AUTH=off: all of them), with their group."""
+        metadatas = stored_metadatas(self.vector_store)
+        if user is not None:
+            visible = python_filter(access_filter(user))
+            metadatas = [m for m in metadatas if visible(Document(page_content="", metadata=m))]
+        counts = Counter((m.get("source", "unknown"), m.get("group")) for m in metadatas)
         return DocumentList(
-            documents=[DocumentInfo(source=s, chunks=n) for s, n in sorted(counts.items())],
+            documents=[DocumentInfo(source=s, chunks=n, group=g)
+                       for (s, g), n in sorted(counts.items(), key=lambda kv: str(kv[0]))],
             total_chunks=sum(counts.values()))
 
     def count(self) -> int:
         return count_chunks(self.vector_store)
 
-    def clear(self) -> None:
-        """Delete every chunk. (The uploaded files stay in upload_dir.)"""
-        clear_vector_store(self.vector_store)
+    def clear(self, user: User | None = None) -> None:
+        """Delete every chunk (AUTH=on: every chunk OF THE TENANT, admins only).
+        (The uploaded files stay in upload_dir.)"""
+        if user is None:
+            clear_vector_store(self.vector_store)
+            return
+        require_admin(user)
+        delete_chunks(self.vector_store, {"tenant": user.tenant})
 
-    def image_path(self, name: str) -> Path:
-        """Section 10: a picture taken from a document at ingestion (IMAGE_DIR)."""
-        image_dir = (ROOT / self.settings.image_dir).resolve()
+    def image_path(self, name: str, user: User | None = None) -> Path:
+        """Section 10: a picture taken from a document at ingestion (IMAGE_DIR).
+        Section 11: only from the user's tenant's folder."""
+        image_dir = image_folder(self.settings, self.tenant(user)).resolve()
         path = (image_dir / Path(name).name).resolve()  # .name: never outside image_dir
         if path.suffix.lower() != ".png" or not path.is_file() or path.parent != image_dir:
             raise ApiError(404, "image_not_found", f"No image named {name}.")
@@ -349,6 +409,7 @@ class Services:
     settings: Settings
     chat: ChatService
     documents: DocumentService
+    users: UserStore | None = None  # Section 11: AUTH=on only
 
     @property
     def sessions(self) -> SessionService:
@@ -357,7 +418,8 @@ class Services:
 
 def build_services(settings: Settings, llm: BaseChatModel | None = None,
                    vector_store: VectorStore | None = None,
-                   memory: ConversationMemory | None = None) -> Services:
+                   memory: ConversationMemory | None = None,
+                   users: UserStore | None = None) -> Services:
     """Create the providers (unless given: tests pass fakes), then the services."""
     if llm is None and settings.openai_api_key is None:
         # Fail at startup with a clear message, not at the first question with a traceback
@@ -371,11 +433,16 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
         """The same store and LLM, other retrieval settings (a request's ChatOptions)."""
         return graph_from_store(vector_store, llm, settings.model_copy(update=overrides))
 
+    if users is None and settings.auth == "on":
+        users = UserStore.from_settings(settings)  # USERS_DB
+
     return Services(
         settings=settings,
         chat=ChatService(graph_from_store(vector_store, llm, settings), make_graph,
-                         defaults=default_options(settings), memory=memory),
+                         defaults=default_options(settings), memory=memory,
+                         database_tenant=settings.default_tenant),
         documents=DocumentService(vector_store, settings, llm),
+        users=users,
     )
 
 
@@ -417,6 +484,8 @@ def server_info(services: Services, version: str) -> ServerInfo:
             "pdf_parser": s.pdf_parser,  # Section 10
             "image_descriptions": s.image_descriptions + (
                 f" ({s.vision_model or s.llm_model})" if s.image_descriptions == "llm" else ""),
+            "auth": (f"on · tokens last {s.jwt_minutes} min · the database belongs to "
+                     f"{s.default_tenant}") if s.auth == "on" else "off (one company)",
         },
         defaults=services.chat.defaults,
         choices={
@@ -434,5 +503,15 @@ def server_info(services: Services, version: str) -> ServerInfo:
                                          conditional=e.conditional) for e in graph.edges]),
         supported_types=sorted(SUPPORTED),
         max_upload_mb=s.max_upload_mb,
-        api_key_required=s.api_key is not None,
+        api_key_required=s.api_key is not None or s.auth == "on",
+        auth=s.auth,
     )
+
+
+def user_out(user: User | None, settings: Settings) -> UserOut:
+    """Section 11: GET /me. AUTH=off: one local user who may do everything."""
+    if user is None:
+        return UserOut(id="local", tenant=settings.default_tenant, name="local", role="admin",
+                       groups=["everyone"], database=True)
+    return UserOut(id=user.id, tenant=user.tenant, name=user.name, role=user.role,
+                   groups=user.can_read(), database=user.tenant == settings.default_tenant)

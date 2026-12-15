@@ -133,6 +133,27 @@ def count_chunks(store: VectorStore) -> int:
     raise TypeError(f"Unsupported vector store: {type(store).__name__}")
 
 
+def delete_chunks(store: VectorStore, filters: dict) -> None:
+    """Section 11: delete only the chunks whose metadata matches, e.g. one tenant's.
+
+    Done by the database itself, with the same translated filter a search uses."""
+    from app.retrieval.filters import python_filter, to_native_filter  # (imports this file)
+
+    native = to_native_filter(store, filters)
+    if isinstance(store, Chroma):
+        store._collection.delete(where=native)
+    elif isinstance(store, QdrantVectorStore):
+        store.client.delete(store.collection_name,
+                            points_selector=models.FilterSelector(filter=native))
+    elif isinstance(store, InMemoryVectorStore):
+        keep = python_filter(filters)
+        for key in [k for k, r in store.store.items()
+                    if keep(Document(page_content=r["text"], metadata=r["metadata"]))]:
+            del store.store[key]
+    else:
+        raise TypeError(f"Unsupported vector store: {type(store).__name__}")
+
+
 def clear_vector_store(store: VectorStore) -> None:
     """Delete every chunk, keeping an empty collection ready for new ones."""
     if isinstance(store, Chroma):
