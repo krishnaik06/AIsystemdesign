@@ -16,9 +16,9 @@ The course is **one project that grows branch by branch**. We build a **working 
 then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► ...
-         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data
-         (v0.1)                                                                                      (v0.2)                                                 (v0.3)
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► 11-multi-tenant ──► ...
+         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data    users and tenants
+         (v0.1)                                                                                      (v0.2)                                                 (v0.3)                                                        (v0.4)
 ```
 
 | # | Branch | What it adds | You learn |
@@ -34,8 +34,9 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 8 | `08-memory` | Conversations kept on the server (`/sessions`) in SQLite, Redis or Postgres, a context window with a token budget, long conversations summarized, follow-ups rewritten from the stored history, a conversations sidebar and a Memory view. Tag `v0.3` | Short- vs long-term memory, context engineering |
 | 9 | `09-agentic-rag` | The graph decides: it routes between the documents, a company database (text-to-SQL, read-only) and web search, grades what it found, retries with a new query or falls back to the web. Or an agent does it: a ReAct loop that calls the same tools. Every answer shows the steps it took | Workflows vs agents, tool calling, ReAct, corrective RAG |
 | 10 | `10-multimodal-rag` | Tables in PDFs found by their layout and kept whole; images and charts described by a vision model (the UI shows the picture); CSV files loaded as SQL tables for text-to-SQL over more data; a filter by kind (text, tables, images); a GraphRAG demo | Multi-modal and multi-source RAG, which data goes where, GraphRAG concepts |
-| 11 | `11-multi-tenant` *(coming)* | Authentication, document-level access control, one tenant never sees another's chunks. Tag `v0.4` | Multi-user and multi-tenant design |
-| … | *more coming* | See [syllabus.md](syllabus.md) | v0.4 … v1.0 |
+| 11 | `11-multi-tenant` | Users with their own API keys and signed tokens (JWT), tenant and group on every chunk, a scope filter inside the vector store that every search must carry, conversations, jobs and images kept per user and tenant, admin and member roles, sign-in in the UI. Tag `v0.4` | Multi-tenancy designs, authentication vs authorization, document-level access control |
+| 12 | `12-evaluation` *(coming)* | A golden dataset, retrieval and answer metrics, evals in CI | Evaluation, measuring before you optimize |
+| … | *more coming* | See [syllabus.md](syllabus.md) | v0.5 … v1.0 |
 
 ### Getting the code
 
@@ -64,6 +65,7 @@ Check out each branch in order. After **every** checkout, run `uv sync`: each se
 | 8 · Memory | `git checkout 08-memory` | `uv sync` · copy the new **Memory** block from `.env.example` into `.env` · then start the API and the UI as in 7 | [sections/08-memory/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/08-memory/sections/08-memory/README.md) |
 | 9 · Agentic RAG | `git checkout 09-agentic-rag` | `uv sync` · copy the new **Agentic RAG** block from `.env.example` into `.env` · `uv run python -m app.cli db` · then start the API and the UI as in 7 | [sections/09-agentic-rag/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/09-agentic-rag/sections/09-agentic-rag/README.md) |
 | 10 · Multi-modal | `git checkout 10-multimodal-rag` | `uv sync` · copy the new **Multi-modal RAG** block from `.env.example` into `.env` · `uv run python -m app.cli reset` · `uv run python -m app.cli ingest` · then start the API and the UI as in 7 | [sections/10-multimodal-rag/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/10-multimodal-rag/sections/10-multimodal-rag/README.md) |
+| 11 · Users and tenants | `git checkout 11-multi-tenant` | `uv sync` · copy the new **Users and tenants** block from `.env.example` into `.env` (`AUTH=on`, a `JWT_SECRET`) · `uv run python -m app.cli users demo` · `reset`, then `ingest` the sample and `data/tenants/` as in the section README | [sections/11-multi-tenant/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/11-multi-tenant/sections/11-multi-tenant/README.md) |
 
 **Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
 chunks stored by the previous section don't match the new ones. `reset` empties the vector store
@@ -71,7 +73,8 @@ first, so old and new chunks don't sit side by side. (Sections 4 to 9 keep the s
 reset is needed, unless you switch on `CONTEXTUAL_CHUNKS`.)
 
 **Releases** are tags: `git checkout v0.2` gives you the app exactly as it was at the end of
-Section 5, and `git checkout v0.3` at the end of Section 8.
+Section 5, `git checkout v0.3` at the end of Section 8, and `git checkout v0.4` (feature-complete)
+at the end of Section 11.
 
 In each section: read its `README.md`, run the code, do the exercises, then check out the next branch.
 
@@ -90,6 +93,7 @@ git diff 06-api 07-chat-ui -- ui/ app/api/
 git diff 07-chat-ui 08-memory -- app/memory/ app/api/ ui/
 git diff 08-memory 09-agentic-rag -- app/graph/ app/tools/ prompts/
 git diff 09-agentic-rag 10-multimodal-rag -- app/ingestion/ app/tools/ prompts/
+git diff 10-multimodal-rag 11-multi-tenant -- app/auth/ app/api/ app/retrieval/
 ```
 
 ### Tips
@@ -97,7 +101,7 @@ git diff 09-agentic-rag 10-multimodal-rag -- app/ingestion/ app/tools/ prompts/
 | Situation | Command |
 |---|---|
 | Which branch am I on? | `git branch --show-current` |
-| Get the latest version of a section | `git checkout 10-multimodal-rag && git pull` |
+| Get the latest version of a section | `git checkout 11-multi-tenant && git pull` |
 | `git checkout` says *"pathspec '09-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
 | Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
@@ -122,9 +126,11 @@ git diff 09-agentic-rag 10-multimodal-rag -- app/ingestion/ app/tools/ prompts/
 │   ├── 07-chat-ui/
 │   ├── 08-memory/
 │   ├── 09-agentic-rag/
-│   └── 10-multimodal-rag/
+│   ├── 10-multimodal-rag/
+│   └── 11-multi-tenant/
 ├── app/                 ← the DocuMind application (grows every section)
 │   ├── api/             ← the HTTP API: FastAPI routes, schemas, services (from 06)
+│   ├── auth/            ← users, API keys, tokens and access rules: who may see what (from 11)
 │   ├── memory/          ← conversations: session stores, context window, summaries (from 08)
 │   └── tools/           ← web search and the company database, for the graph and the agent (from 09)
 ├── prompts/             ← every prompt as a versioned YAML file (from 05)
@@ -133,6 +139,7 @@ git diff 09-agentic-rag 10-multimodal-rag -- app/ingestion/ app/tools/ prompts/
 ├── scripts/             ← helper scripts (e.g. check your setup)
 ├── data/sample/         ← sample documents to chat with
 ├── data/database/       ← the company database's tables, as SQL (from 09) and CSV files (from 10)
+├── data/tenants/        ← documents for a second company and an HR-only group (from 11)
 ├── data/eval/           ← question sets for experiments (from 02)
 ├── .github/workflows/   ← CI: lint + tests on every push
 ├── docker-compose.yml   ← optional servers: Qdrant (from 03), Redis and Postgres (from 08)
