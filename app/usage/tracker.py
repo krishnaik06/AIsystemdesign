@@ -57,6 +57,8 @@ class Usage:
     cost_usd: float = 0.0
     calls: int = 0
     models: dict[str, float] = field(default_factory=dict)  # model → cost
+    # model → {"input": n, "output": n, "cached": n} (Section 16: the metrics)
+    tokens: dict[str, dict[str, int]] = field(default_factory=dict)
     steps: list[Step] = field(default_factory=list)  # in the order they finished
     unpriced: list[str] = field(default_factory=list)  # models with no price: cost unknown
 
@@ -140,6 +142,10 @@ class UsageTracker(BaseCallbackHandler):
             usage.input_tokens += call.input_tokens
             usage.output_tokens += call.output_tokens
             usage.cached_tokens += call.cached_tokens
+            kinds = usage.tokens.setdefault(call.model, {"input": 0, "output": 0, "cached": 0})
+            kinds["input"] += call.input_tokens
+            kinds["output"] += call.output_tokens
+            kinds["cached"] += call.cached_tokens
             price = price_of(call.model, prices)
             if price is None:
                 if call.model not in usage.unpriced:

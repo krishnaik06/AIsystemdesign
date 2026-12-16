@@ -128,6 +128,11 @@ class DocuMindClient:
     def delete_session(self, session_id: str) -> None:
         self._call("DELETE", f"/sessions/{session_id}")
 
+    def feedback(self, request_id: str, score: str, comment: str = "") -> dict:
+        """POST /feedback (Section 16): "up" or "down" on one answer (its request_id)."""
+        return self._call("POST", "/feedback", json={"request_id": request_id, "score": score,
+                                                     "comment": comment}).json()
+
     def chat_stream(self, body: dict) -> Iterator[tuple[str, dict]]:
         """POST /chat/stream: yield (event, data) as each Server-Sent Event arrives."""
         try:

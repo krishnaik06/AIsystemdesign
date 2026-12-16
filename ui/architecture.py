@@ -16,16 +16,16 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 15 · Performance and cost"
-BRANCH = "15-performance"
-PREVIOUS = "14b-nemo-guardrails"  # the branch before this one (None: this is the first)
+SECTION = "Section 16 · Observability"
+BRANCH = "16-observability"
+PREVIOUS = "15-performance"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
     ("Files", ".md .pdf .docx .html .csv\n.png .jpg · uploaded by an admin", False),
     ("Loaders", "PDFs: text + tables\n+ images → descriptions", False),
     ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", False),
-    ("Context", "optional: an LLM sentence,\nbatched: MAX_CONCURRENCY", True),
+    ("Context", "optional: an LLM sentence,\nbatched: MAX_CONCURRENCY", False),
     ("Screen", "invisible characters out\ninstructions → flag / drop", False),
     ("Stamp", "+ tenant and group\non every chunk", False),
     ("Vector store", "Chroma or Qdrant\nids include the tenant", False),
@@ -34,23 +34,33 @@ QUERY = [
     ("Question", "UI → POST /chat/stream\n+ a token or API key", False),
     ("Who?", "the user: tenant,\nrole, groups", False),
     ("Input guard", "rules (+ an LLM classifier)\nblocked → a fixed reply", False),
-    ("Cache", "asked before? the answer\nin ms, no model call", True),
+    ("Cache", "asked before? the answer\nin ms, no model call", False),
     ("Memory", "only the user's\nown conversations", False),
     ("Route", "router v3 · the database\nonly for its tenant", False),
-    ("Search", "+ tenant and group filter;\nqueries in parallel", True),
+    ("Search", "+ tenant and group filter;\nqueries in parallel", False),
     ("Grade", "relevant? no → retry,\nthen fall back to the web", False),
-    ("Answer", "token budget · hard?\n→ the strong model", True),
+    ("Answer", "token budget · hard?\n→ the strong model", False),
     ("Output guard", "redact · no images, unknown\nlinks, HTML · grounding", False),
-    ("Ledger", "time · tokens · $ per user\ndaily budget → 429", True),
+    ("Ledger", "time · tokens · $ per user\ndaily budget → 429", False),
+    ("Observe", "request id · trace · log line\nmetrics · 👍/👎 on the answer", True),
+]
+# Section 16: see what happens to every request, after the fact and as it happens.
+OBSERVABILITY = [
+    ("Request id", "X-Request-ID · a contextvar\n+ the caller's traceparent", True),
+    ("Logs", "JSON: request_id, trace_id\nLOG_FORMAT · Cloud Logging", True),
+    ("Traces", "LangSmith · OpenTelemetry\n→ Jaeger · Cloud Trace", True),
+    ("Metrics", "GET /metrics → Prometheus\n→ Grafana · alert rules", True),
+    ("Feedback", "👍/👎 → POST /feedback\n→ the LangSmith run", True),
+    ("Evals", "👎 → evals/feedback.py\n→ the next golden set", True),
 ]
 # Section 15: measure, then spend the time and the money where they change the answer.
 PERFORMANCE = [
-    ("Measure", "UsageTracker: ms per step,\ntokens and $ per call", True),
-    ("Cache", "exact: same question ·\nsemantic: same meaning+names", True),
-    ("Parallel", "multi-query searches ·\nbatched context calls", True),
-    ("Route", "easy → gpt-4o-mini\nhard → STRONG_MODEL", True),
-    ("Budget", "CONTEXT_TOKEN_BUDGET ·\nMAX_ANSWER_TOKENS", True),
-    ("Ledger", "GET /usage · cli usage ·\nUSER_DAILY_BUDGET_USD", True),
+    ("Measure", "UsageTracker: ms per step,\ntokens and $ per call", False),
+    ("Cache", "exact: same question ·\nsemantic: same meaning+names", False),
+    ("Parallel", "multi-query searches ·\nbatched context calls", False),
+    ("Route", "easy → gpt-4o-mini\nhard → STRONG_MODEL", False),
+    ("Budget", "CONTEXT_TOKEN_BUDGET ·\nMAX_ANSWER_TOKENS", False),
+    ("Ledger", "GET /usage · cli usage ·\nUSER_DAILY_BUDGET_USD", False),
 ]
 # Section 12: measure before you optimize. The app doesn't change: it gets measured.
 EVALUATION = [
@@ -201,6 +211,12 @@ MODULES = [
     ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
     ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
     ("New prompts", "prompts/", "describe_image v1 · router v3 · sql v2 · agent v2"),
+    ("Logs", "app/observability/logs.py", "JSON lines · request_id · Cloud Logging fields"),
+    ("Metrics", "app/observability/metrics.py", "Prometheus counters and histograms"),
+    ("Traces", "app/observability/tracing.py", "LangSmith tracer · OpenTelemetry callback"),
+    ("Feedback", "app/observability/feedback.py", "Answers kept for 👍/👎 · pruned after N days"),
+    ("Feedback evals", "evals/feedback.py", "👎 answers → candidate golden questions"),
+    ("Monitoring", "observability/", "Prometheus, alert rules, Grafana dashboard"),
     ("API app", "app/api/main.py", "create_app(): startup, middleware, routes"),
     ("API routes", "app/api/routes/", "chat (JSON + SSE), sessions, documents + jobs, health"),
     ("API schemas", "app/api/schemas.py", "Every request and response body, validated"),
@@ -218,17 +234,17 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Section 15 measures where the time and the money go, then spends them where they
-change the answer.** The answers are the same; they come faster and cost less.
+**Section 16 makes every request visible: what happened, how long it took, what it cost,
+and whether the user liked the answer.** The answers don't change.
 
-- **Measured:** a `UsageTracker` (a LangChain callback) times every step and prices every
-  model call. Each answer carries `usage`; `evals/perf.py` gives p50/p95 per step.
-- **Answer cache** (`cache_lookup` → hit → END; `cache_store` after the output guard):
-  `CACHE=exact` or `semantic`. Only first questions answered from the documents, per scope.
-- **Model routing:** `MODEL_ROUTING=rules` sends hard questions to `STRONG_MODEL`.
-  **Token budget:** `CONTEXT_TOKEN_BUDGET`, `MAX_ANSWER_TOKENS`.
-- **Parallel:** multi-query searches at once; contextual chunks in one batch.
-- **Per user:** the ledger (`GET /usage`, `cli usage`) and `USER_DAILY_BUDGET_USD` (429).
+- **One id everywhere:** the `request_id` is in the header, the response, every log line,
+  the trace and the feedback. `LOG_FORMAT=json` writes one JSON object per line.
+- **Traces:** `TRACING=langsmith`, `otel` or `both`. OpenTelemetry spans (HTTP request →
+  graph → node → model call, with tokens) go to Jaeger locally, Cloud Trace on Google Cloud.
+- **Metrics:** `GET /metrics` for Prometheus: requests, p95 latency, tokens, cost, errors.
+  `docker compose up -d prometheus grafana jaeger` starts the stack with a dashboard.
+- **Feedback:** 👍/👎 under every answer → `POST /feedback` → LangSmith;
+  `evals/feedback.py` turns the 👎 into candidate golden questions.
 """
 
 
@@ -292,6 +308,13 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Observability: logs, traces, metrics, feedback (Section 16)")
+    st.graphviz_chart(pipeline_dot(OBSERVABILITY, "EVERY REQUEST · ONE REQUEST ID"),
+                      width="stretch")
+    st.caption("Logs say what happened, metrics how often and how fast, traces where the "
+               "time of ONE request went. The request id ties them together, and to the "
+               "user's 👍/👎.")
 
     st.markdown("#### Performance and cost: measure, then optimize (Section 15)")
     st.graphviz_chart(pipeline_dot(PERFORMANCE, "EVERY REQUEST · python -m evals.perf"),
@@ -418,4 +441,8 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
         ("Model routing", server.get("model_routing", "off")),
         ("Token budget", server.get("token_budget", "–")),
         ("Daily budget", server.get("daily_budget", "none")),
+        ("Logs", server.get("logs", "text")),  # Section 16
+        ("Tracing", server.get("tracing", "off")),
+        ("Metrics", server.get("metrics", "off")),
+        ("Feedback", server.get("feedback", "off")),
     ]

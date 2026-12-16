@@ -38,6 +38,9 @@ DocumentScan = Literal["off", "flag", "drop"]
 GroundingCheck = Literal["off", "warn", "block"]
 CacheMode = Literal["off", "exact", "semantic"]  # Section 15
 ModelRouting = Literal["off", "rules"]
+LogFormat = Literal["text", "json"]  # Section 16
+TracingMode = Literal["off", "langsmith", "otel", "both"]
+OtelExporter = Literal["console", "otlp", "gcp"]
 
 
 class Settings(BaseSettings):
@@ -233,6 +236,35 @@ class Settings(BaseSettings):
     # A user who has spent this much today (UTC) gets 429 until tomorrow. 0 = no limit
     user_daily_budget_usd: float = 0.0
 
+    # ---- Observability (Section 16) ----
+    # Logs: text (one readable line, for your terminal) or json (one JSON object per line,
+    # with request_id, user and trace ids: what Cloud Logging, Loki or Datadog read)
+    log_format: LogFormat = "text"
+    log_level: str = "INFO"
+    # Questions and answers are personal data: the logs carry their length, not their
+    # text. true = log the text too (debugging on your own machine only)
+    log_content: bool = False
+    # Traces: every request as a tree of steps, with the prompts and the model calls.
+    #   off        none
+    #   langsmith  LangChain's hosted tracer: needs LANGSMITH_API_KEY
+    #   otel       OpenTelemetry: open standard, to Jaeger, Grafana Tempo or Cloud Trace
+    #   both       the two at once
+    tracing: TracingMode = "off"
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = "documind"
+    langsmith_endpoint: str = ""  # empty = LangSmith's default (EU: https://eu.api.smith.langchain.com)
+    # otel: console (print spans), otlp (an OTLP/HTTP endpoint: Jaeger, Tempo, a collector)
+    # or gcp (Google Cloud Trace: uv sync --extra gcp, and GOOGLE_CLOUD_PROJECT)
+    otel_exporter: OtelExporter = "otlp"
+    otel_endpoint: str = "http://localhost:4318/v1/traces"  # Jaeger (docker compose)
+    service_name: str = "documind-api"
+    google_cloud_project: str = ""  # json logs: link each line to its Cloud Trace trace
+    # Metrics: GET /metrics in Prometheus' format (requests, latency, tokens, cost...)
+    metrics: bool = True
+    # Feedback: every answer is kept here, so a 👍/👎 can point at it (POST /feedback)
+    feedback_db: str = "storage/feedback.db"
+    feedback_keep_days: int = 30  # answers older than this are deleted
+
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
         if not 0 < self.keep_recent < self.summarize_after:
@@ -264,6 +296,15 @@ class Settings(BaseSettings):
             raise ValueError("MAX_CONCURRENCY must be 1 or more")
         if any(len(p) != 3 for p in self.model_prices.values()):
             raise ValueError("MODEL_PRICES: each model needs [input, cached input, output]")
+        return self
+
+    @model_validator(mode="after")
+    def check_observability(self) -> "Settings":
+        if self.tracing in ("langsmith", "both") and self.langsmith_api_key is None:
+            raise ValueError("TRACING=langsmith needs LANGSMITH_API_KEY")
+        if self.otel_exporter == "gcp" and self.tracing in ("otel", "both") \
+                and not self.google_cloud_project:
+            raise ValueError("OTEL_EXPORTER=gcp needs GOOGLE_CLOUD_PROJECT")
         return self
 
     @model_validator(mode="after")

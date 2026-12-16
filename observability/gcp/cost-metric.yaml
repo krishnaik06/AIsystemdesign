@@ -1,0 +1,15 @@
+# A log-based metric: the cost_usd of every "answer" log line (LOG_FORMAT=json), summed.
+#   gcloud logging metrics create documind_cost_usd --config-from-file=observability/gcp/cost-metric.yaml
+# Then alert on it like on any metric (logging.googleapis.com/user/documind_cost_usd).
+description: "DocuMind: OpenAI cost per answer, from the 'answer' log lines"
+filter: >-
+  resource.type = "cloud_run_revision"
+  AND jsonPayload.message = "answer"
+  AND jsonPayload.cost_usd > 0
+valueExtractor: EXTRACT(jsonPayload.cost_usd)
+metricDescriptor:
+  metricKind: DELTA
+  valueType: DISTRIBUTION
+  unit: "USD"
+bucketOptions:
+  exponentialBuckets: {numFiniteBuckets: 20, growthFactor: 2, scale: 0.00001}

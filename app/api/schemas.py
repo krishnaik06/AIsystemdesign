@@ -169,6 +169,9 @@ class ChatResponse(BaseModel):
     model: str | None = Field(None, description="The model that wrote the answer "
                                                 "(MODEL_ROUTING may pick the strong one)")
     usage: UsageOut | None = None
+    request_id: str | None = Field(None, description="Section 16: this answer's id. Send it "
+                                   "to POST /feedback with a 👍 or 👎; it is also in the logs "
+                                   "and the trace")
 
 
 class UsageTotals(BaseModel):
@@ -190,6 +193,20 @@ class UsageReport(BaseModel):
         None, description="USER_DAILY_BUDGET_USD: past it, /chat answers 429 until tomorrow")
     users: dict[str, UsageTotals] | None = Field(
         None, description="Admins only: every user of the tenant, biggest spender first")
+
+
+class FeedbackIn(BaseModel):
+    """POST /feedback (Section 16): a 👍 or 👎 on one of your answers."""
+
+    request_id: str = Field(min_length=1, max_length=64, description="From ChatResponse")
+    score: Literal["up", "down"]
+    comment: str = Field("", max_length=1000, description="What was wrong (or right)")
+
+
+class FeedbackOut(BaseModel):
+    request_id: str
+    score: Literal["up", "down"]
+    langsmith: bool = Field(description="Also attached to the answer's trace in LangSmith")
 
 
 # ---------------------------------------------------------------

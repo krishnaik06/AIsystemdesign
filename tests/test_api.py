@@ -115,6 +115,8 @@ def test_small_talk_has_no_sources(api_settings):
         body = client.post("/chat", json={"message": "hi"}).json()
     usage = body.pop("usage")  # Section 15: measured (tests/test_performance.py checks it)
     assert usage["model_calls"] == 2 and usage["latency_ms"] > 0
+    # Section 16: the request's id, the same as the header (tests/test_observability.py)
+    assert len(body.pop("request_id")) == 12
     assert body == {"answer": "Hello! How can I help?", "route": "chat", "answerable": True,
                     "citations": [], "sources": [], "queries": [], "session_id": None,
                     "actions": ["route → chat"], "sql": None,  # Section 9: what happened
@@ -314,7 +316,7 @@ def test_the_module_app_has_every_endpoint():
     assert set(module_app.openapi()["paths"]) == {
         "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}",
         "/info", "/sessions", "/sessions/{session_id}", "/images/{name}",
-        "/auth/token", "/me", "/usage"}
+        "/auth/token", "/me", "/usage", "/feedback"}  # /metrics: not in the docs
 
 
 def test_docs_example_body_has_no_filters(api_settings):

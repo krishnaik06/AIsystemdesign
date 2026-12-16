@@ -14,8 +14,11 @@ dependencies = [
     "langchain-text-splitters>=1.2.0",
     "langgraph>=1.3.2",
     "numpy>=2.4.6",
+    "opentelemetry-exporter-otlp-proto-http>=1.30",  # Section 16: traces to Jaeger, Tempo...
+    "opentelemetry-sdk>=1.30",  # Section 16: tracing (TRACING=otel)
     "pdfplumber>=0.11",
     "pillow>=11",
+    "prometheus-client>=0.21",  # Section 16: metrics at GET /metrics
     "pydantic-settings>=2.3",
     "pyjwt>=2.9",  # Section 11: signed login tokens (JWT)
     "pypdf>=7.3.1",
@@ -44,6 +47,11 @@ postgres = [
 #   uv sync --extra nemo
 nemo = [
     "nemoguardrails>=0.25.0",
+]
+# Section 16: send traces to Google Cloud Trace (OTEL_EXPORTER=gcp)
+#   uv sync --extra gcp
+gcp = [
+    "opentelemetry-exporter-gcp-trace>=1.9",
 ]
 
 [dependency-groups]

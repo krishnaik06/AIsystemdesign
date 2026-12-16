@@ -79,10 +79,14 @@ def no_network(request, monkeypatch):
 def no_disk_caches(monkeypatch):
     """Section 15: tests never read or write storage/cache.db and storage/usage.db, and the
     answer cache is off unless a test turns it on: a test asking the same question twice
-    expects two answers from its scripted LLM, not one and a cache hit."""
+    expects two answers from its scripted LLM, not one and a cache hit.
+
+    Section 16: nor storage/feedback.db, and no trace ever leaves a test (TRACING=off)."""
     monkeypatch.setenv("CACHE", "off")
     monkeypatch.setenv("CACHE_DB", ":memory:")
     monkeypatch.setenv("USAGE_DB", ":memory:")
+    monkeypatch.setenv("FEEDBACK_DB", ":memory:")
+    monkeypatch.setenv("TRACING", "off")
 
 
 # ---------------------------------------------------------------

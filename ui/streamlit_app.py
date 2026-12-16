@@ -192,6 +192,19 @@ def usage_text(message: dict) -> str:
     return "".join(f" · {p}" for p in parts)
 
 
+def send_feedback(request_id: str, key: str) -> None:
+    """Section 16: 👍 (1) or 👎 (0) clicked → POST /feedback. `client`: this visitor's."""
+    score = st.session_state.get(key)
+    if score is None:  # clicked again: unselected
+        return
+    try:
+        client.feedback(request_id, "up" if score == 1 else "down")
+    except api.ApiError as error:
+        st.toast(f"Feedback not saved: {error.message}", icon="⚠️")
+    else:
+        st.toast("Thanks! Your feedback helps us test DocuMind.", icon="🙏")
+
+
 def assistant_body(message: dict) -> None:
     """Everything inside an assistant message: answer, timing, citations, passages."""
     if message.get("error"):
@@ -226,6 +239,10 @@ def assistant_body(message: dict) -> None:
         with st.expander(label):
             for source in sources:
                 show_source(source)
+    if message.get("request_id"):  # Section 16: grade the answer
+        key = f"feedback-{message['request_id']}"
+        st.feedback("thumbs", key=key, on_change=send_feedback,
+                    args=(message["request_id"], key))
 
 
 def show_assistant(message: dict) -> None:
@@ -575,6 +592,7 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
                 "cached": result.get("cached"),  # Section 15: performance and cost
                 "model": result.get("model"),
                 "usage": result.get("usage"),
+                "request_id": result.get("request_id"),  # Section 16: for 👍/👎
             }
         except api.ApiError as error:
             reply = {"role": "assistant", "content": f"⚠️ {error.message}", "error": True}

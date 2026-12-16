@@ -368,6 +368,26 @@ def cmd_usage(days: int = 30) -> None:
         print(f"\nDaily budget: ${settings.user_daily_budget_usd:.2f} per user (API: 429 past it)")
 
 
+def cmd_feedback(days: int = 30, down_only: bool = False) -> None:
+    """Section 16: the 👍/👎 users gave, newest last (FEEDBACK_DB)."""
+    from app.observability import FeedbackStore
+
+    settings = get_settings()
+    store = FeedbackStore.from_settings(settings)
+    since = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
+    counts = store.counts()
+    print(f"Feedback since {since[:10]} · {settings.feedback_db} · {counts['answers']} answers "
+          f"kept · {counts['up']} 👍 · {counts['down']} 👎\n")
+    for a in store.graded(0 if down_only else None, since):
+        print(f"{'👍' if a.score else '👎'} {a.at[:16]}  {a.request_id}  {a.user_id or 'local'}"
+              f"  {a.route} · {a.model or '-'}")
+        print(f"   Q: {a.question[:100]}")
+        print(f"   A: {a.answer[:100].replace(chr(10), ' ')}")
+        if a.comment:
+            print(f"   💬 {a.comment[:100]}")
+    print("\nTurn the 👎 into test cases:  uv run python -m evals.feedback")
+
+
 def cmd_reset() -> None:
     settings = get_settings()
     clear_vector_store(get_vector_store(settings, get_embeddings(settings)))
@@ -395,18 +415,19 @@ def cmd_prompts(name: str | None, version: str) -> None:
 
 def cmd_serve(host: str, port: int, reload: bool) -> None:
     """Start the FastAPI app with uvicorn, the web server that runs it."""
-    import logging
-
     import uvicorn
 
     from app.api.services import MISSING_KEY
+    from app.observability import setup_logging
 
-    if get_settings().openai_api_key is None:
+    settings = get_settings()
+    if settings.openai_api_key is None:
         sys.exit(f"❌ {MISSING_KEY}")
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
+    setup_logging(settings)  # Section 16: LOG_FORMAT=text or json
     print(f"📡 DocuMind API on http://{host}:{port}  ·  try it: http://{host}:{port}/docs")
     # "app.api.main:app" as text, not the object: --reload needs to re-import it
-    uvicorn.run("app.api.main:app", host=host, port=port, reload=reload)
+    # log_config=None: uvicorn's own lines go through our handler too (JSON when asked)
+    uvicorn.run("app.api.main:app", host=host, port=port, reload=reload, log_config=None)
 
 
 def cmd_users(args) -> None:
@@ -566,6 +587,9 @@ def main() -> None:
     users_parser.add_argument("--groups", nargs="+", help="add: e.g. hr finance")
     usage_parser = commands.add_parser("usage", help="tokens and cost per user (Section 15)")
     usage_parser.add_argument("--days", type=int, default=30, help="how far back (default 30)")
+    feedback_parser = commands.add_parser("feedback", help="users' 👍/👎 (Section 16)")
+    feedback_parser.add_argument("--days", type=int, default=30, help="how far back")
+    feedback_parser.add_argument("--down", action="store_true", help="only the 👎")
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
@@ -603,6 +627,8 @@ def main() -> None:
         cmd_db(args.sql, args.rebuild)
     elif args.command == "usage":
         cmd_usage(args.days)
+    elif args.command == "feedback":
+        cmd_feedback(args.days, args.down)
     elif args.command == "stats":
         cmd_stats()
     elif args.command == "reset":

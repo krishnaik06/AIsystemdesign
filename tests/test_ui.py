@@ -125,6 +125,23 @@ def test_small_talk_streams_from_the_api(ui_for, ui_settings):
     assert "Cited Sources" not in page  # small talk has no sources
 
 
+def test_thumbs_down_reaches_the_api(ui_for, ui_settings):
+    """Section 16: 👎 under an answer → POST /feedback, kept with the answer."""
+    from app.observability import FeedbackStore, Observability
+
+    services = services_for(ui_settings, ["chat", "Hello! How can I help you today?"])
+    services.observer = services.chat.observer = Observability(ui_settings,
+                                                               feedback=FeedbackStore())
+    app = ui_for(services).run()
+    app.chat_input[0].set_value("Hi there!").run()
+    (thumbs,) = app.feedback
+    thumbs.set_value(0).run()  # 👎
+
+    assert not app.exception
+    (graded,) = services.observer.feedback.graded(score=0)
+    assert graded.question == "Hi there!" and thumbs.key == f"feedback-{graded.request_id}"
+
+
 def test_document_answer_shows_checked_citations_and_passages(ui_for, ui_settings):
     store = InMemoryVectorStore(DeterministicFakeEmbedding(size=8))
     store.add_texts([LEAVE], metadatas=[{"source": "handbook.md"}])
@@ -214,7 +231,8 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 13  # ingestion, question, performance, guardrails, testing,
+    assert len(charts) == 14  # ingestion, question, observability, performance, guardrails,
+    #                          testing,
     #                          evaluation, tenancy, multi-modal, CSV → SQL, corrective,
     #                          agent, UI ↔ API, the graph
     assert not at.chat_input  # the chat is hidden in this view

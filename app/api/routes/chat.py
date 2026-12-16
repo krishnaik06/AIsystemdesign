@@ -30,7 +30,7 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.api.deps import ChatServiceDep, UserDep
-from app.api.errors import error_body, to_api_error
+from app.api.errors import count_error, error_body, to_api_error
 from app.api.schemas import ChatRequest, ChatResponse
 
 router = APIRouter(tags=["chat"])
@@ -70,6 +70,7 @@ def chat_stream(body: ChatRequest, service: ChatServiceDep, user: UserDep, reque
             # The 200 status and headers are already sent: too late for an error status.
             # So the error travels as an event, and the client must handle it.
             error = to_api_error(exc)
+            count_error(request, error.code)  # Section 16: a 200 that failed still counts
             if error.status >= 500:
                 log.error("stream %s failed", request.state.request_id, exc_info=exc)
             yield sse("error", error_body(error, request)["error"])

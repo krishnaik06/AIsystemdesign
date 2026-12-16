@@ -28,3 +28,34 @@ services:
       POSTGRES_DB: documind
     volumes:
       - ./storage/postgres:/var/lib/postgresql/data
+
+  # Section 16: the monitoring stack, for your machine.
+  #   docker compose up -d prometheus grafana jaeger
+  # and run the API with METRICS=true (the default) and TRACING=otel.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9090:9090"   # http://localhost:9090 · Status → Targets · Alerts
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # the API on your machine (Linux needs this)
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports:
+      - "3000:3000"   # http://localhost:3000 · Dashboards → DocuMind
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # a local demo: no login.
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer       # never like this on a server
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.9.0
+    ports:
+      - "16686:16686"   # http://localhost:16686 · the traces
+      - "4318:4318"     # OTLP over HTTP: OTEL_ENDPOINT=http://localhost:4318/v1/traces

@@ -15,6 +15,9 @@ The rules of what a user may see are in app/auth/access.py; the services apply t
 
 Section 15: every answer is measured (a UsageTracker per request), written to the
 ledger, and refused with 429 once its user has spent USER_DAILY_BUDGET_USD today.
+
+Section 16: every answer gets a request_id, is traced (TRACING), logged as one "answer"
+line, counted in the metrics, and kept so a 👍/👎 can be given on it (observer.py).
 """
 
 import logging
@@ -71,6 +74,7 @@ from app.ingestion.pipeline import image_folder, ingest
 from app.memory import ConversationMemory, Session, SessionNotFound
 from app.memory.context import count_tokens
 from app.memory.store import InMemorySessionStore
+from app.observability import Observability, logs, new_request_id
 from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
 from app.providers.vectorstore import (
@@ -100,8 +104,9 @@ class ChatService:
                  database_tenant: str = "northwind",
                  preview: Callable[[str], str] | None = None,
                  ledger: UsageLedger | None = None, prices: dict[str, Price] | None = None,
-                 daily_budget_usd: float = 0.0):
+                 daily_budget_usd: float = 0.0, observer: Observability | None = None):
         self.graph = graph  # built once at startup, shared by every request
+        self.observer = observer or Observability.off()  # Section 16
         # Section 15: the cost of every answer, per user, and the daily limit
         self.ledger, self.prices, self.daily_budget_usd = ledger, prices, daily_budget_usd
         self.preview = preview  # Section 14: the output guard, on the streamed preview
@@ -222,13 +227,25 @@ class ChatService:
                            f"You have used today's budget (${self.daily_budget_usd:.2f}). "
                            "It resets at midnight UTC.")
 
-    def measured(self, result: dict, tracker: UsageTracker, user: User | None) -> ChatResponse:
-        """The response, with what it cost. The cost is written to the ledger."""
+    def run_config(self, request: ChatRequest, user: User | None,
+                   tracker: UsageTracker) -> dict:
+        """Section 16: the graph's config: the tracker, the tracers, and the ids."""
+        logs.user_id.set(owner_id(user) or "-")  # this request's later log lines say who
+        return self.observer.run(tracker, request_id=new_request_id(), user_id=owner_id(user),
+                                 session_id=request.session_id or "")
+
+    def measured(self, request: ChatRequest, result: dict, tracker: UsageTracker,
+                 user: User | None, config: dict) -> ChatResponse:
+        """The response, with what it cost (written to the ledger), logged and counted."""
         usage = tracker.summary(self.prices)
         response = self.to_response(result, usage)
+        response.request_id = config["metadata"]["request_id"]
+        tenant = user.tenant if user else ""
         if self.ledger is not None:
-            self.ledger.record(usage, user_id=owner_id(user), tenant=user.tenant if user else "",
+            self.ledger.record(usage, user_id=owner_id(user), tenant=tenant,
                                route=response.route, cache=response.cached or "")
+        self.observer.answered(question=request.message, response=response, usage=usage,
+                               config=config, user_id=owner_id(user), tenant=tenant)
         return response
 
     def answer(self, request: ChatRequest, user: User | None = None) -> ChatResponse:
@@ -236,8 +253,9 @@ class ChatService:
         state = self.initial_state(request, user)
         self.check_budget(user)
         tracker = UsageTracker()  # Section 15: one per request
-        result = graph.invoke(state, config={"callbacks": [tracker]})
-        return self.remember(request, self.measured(result, tracker, user))
+        config = self.run_config(request, user, tracker)
+        result = graph.invoke(state, config=config)
+        return self.remember(request, self.measured(request, result, tracker, user, config))
 
     def stream(self, request: ChatRequest,
                user: User | None = None) -> Iterator[tuple[str, dict]]:
@@ -252,7 +270,8 @@ class ChatService:
     def _events(self, graph, request: ChatRequest, state: dict,
                 user: User | None = None) -> Iterator[tuple[str, dict]]:
         shown, tracker = "", UsageTracker()
-        for event in stream_graph(graph, state, self.preview, {"callbacks": [tracker]}):
+        config = self.run_config(request, user, tracker)
+        for event in stream_graph(graph, state, self.preview, config):
             if event.kind == "step":
                 step = {"node": event.node}
                 if event.node == "route":  # which way it went: the UI says what comes next
@@ -265,7 +284,8 @@ class ChatService:
                 shown = event.data
             elif event.kind == "done":
                 # Saved only once the answer is complete: a failed turn isn't remembered
-                response = self.remember(request, self.measured(event.data, tracker, user))
+                response = self.remember(request, self.measured(request, event.data, tracker,
+                                                                user, config))
                 yield "done", response.model_dump()
 
 
@@ -495,6 +515,7 @@ class Services:
     users: UserStore | None = None  # Section 11: AUTH=on only
     ledger: UsageLedger | None = None  # Section 15: what every request cost
     cache: AnswerCache | None = None  # Section 15: CACHE=exact or semantic
+    observer: Observability | None = None  # Section 16: metrics, traces, feedback
 
     @property
     def sessions(self) -> SessionService:
@@ -504,7 +525,8 @@ class Services:
 def build_services(settings: Settings, llm: BaseChatModel | None = None,
                    vector_store: VectorStore | None = None,
                    memory: ConversationMemory | None = None,
-                   users: UserStore | None = None) -> Services:
+                   users: UserStore | None = None,
+                   observer: Observability | None = None) -> Services:
     """Create the providers (unless given: tests pass fakes), then the services."""
     if llm is None and settings.openai_api_key is None:
         # Fail at startup with a clear message, not at the first question with a traceback
@@ -515,6 +537,7 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
     memory = memory or ConversationMemory.from_settings(settings, llm)  # SESSION_STORE
     cache = get_cache(settings, vector_store)  # Section 15: one, shared by every graph
     ledger = UsageLedger.from_settings(settings)
+    observer = observer or Observability.from_settings(settings)  # Section 16
 
     def make_graph(overrides: dict):
         """The same store and LLM, other retrieval settings (a request's ChatOptions)."""
@@ -532,11 +555,12 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
                          preview=OutputGuard.from_settings(settings).preview
                          if settings.output_guard else None,
                          ledger=ledger, prices=price_table(settings.model_prices),
-                         daily_budget_usd=settings.user_daily_budget_usd),
+                         daily_budget_usd=settings.user_daily_budget_usd, observer=observer),
         documents=DocumentService(vector_store, settings, llm, cache),
         users=users,
         ledger=ledger,
         cache=cache,
+        observer=observer,
     )
 
 
@@ -593,6 +617,13 @@ def server_info(services: Services, version: str) -> ServerInfo:
                             f"{s.max_answer_tokens or 'no limit'}",
             "daily_budget": f"${s.user_daily_budget_usd:.2f} per user"
                             if s.user_daily_budget_usd else "none",
+            "logs": f"{s.log_format} · {s.log_level}"  # Section 16
+                    + (" · with questions" if s.log_content else ""),
+            "tracing": {"off": "off", "langsmith": f"LangSmith ({s.langsmith_project})",
+                        "otel": f"OpenTelemetry → {s.otel_exporter}",
+                        "both": f"LangSmith + OpenTelemetry → {s.otel_exporter}"}[s.tracing],
+            "metrics": "GET /metrics (Prometheus)" if s.metrics else "off",
+            "feedback": f"👍/👎 · answers kept {s.feedback_keep_days} days",
         },
         defaults=services.chat.defaults,
         choices={
