@@ -370,6 +370,10 @@ work?
 
 ## ⏭️ Still missing
 
+**Optional:** 14b · the same guardrails with NVIDIA NeMo Guardrails, compared on this
+section's attack set, and evaluated with NeMo's own tool (policies and an LLM judge)
+→ `git checkout 14b-nemo-guardrails`
+
 DocuMind is now measured (12), tested (13) and guarded (14). Every guard and check costs
 time, and every question pays for embeddings, a router, a reranker and an answer, even
 the same question asked a hundred times. **Next:** 15 · Performance and cost optimization
