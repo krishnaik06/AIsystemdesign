@@ -16,8 +16,8 @@ The course is **one project that grows branch by branch**. We build a **working 
 then every branch adds one feature or one production capability on top of the one before:
 
 ```
-main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► 11-multi-tenant ──► 12-evaluation ──► 13-testing ──► 14-guardrails ──► 14b-nemo-guardrails ──► ...
-         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data    users and tenants  measured    tested         guarded           framework rails
+main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases ──► 04-advanced-retrieval ──► 05-generation ─────► 06-api ────────────► 07-chat-ui ────────► 08-memory ──► 09-agentic-rag ──► 10-multimodal-rag ──► 11-multi-tenant ──► 12-evaluation ──► 13-testing ──► 14-guardrails ──► 14b-nemo-guardrails ──► 15-performance ──► ...
+         working chatbot    better documents    a production vector DB   finding the right chunks    trustworthy answers  an HTTP API  a UI on the API      memory        agents             tables, images, more data    users and tenants  measured    tested         guarded           framework rails         faster, cheaper
          (v0.1)                                                                                      (v0.2)                                                 (v0.3)                                                        (v0.4)
 ```
 
@@ -39,7 +39,8 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 13 | `13-testing` | The tests designed as a whole: one home for fake providers (a scripted LLM, keyword embeddings), three layers (unit with the network blocked, integration against real Qdrant, Redis and Postgres in Docker, live against OpenAI), answers that vary checked by properties and k-of-n runs, property-based tests, snapshots of what the model is sent, contract tests, a coverage floor in CI | Test layers for AI systems, fakes and contracts, testing non-deterministic outputs |
 | 14 | `14-guardrails` | Every input treated as a possible attack: an input guard (injection rules, then an optional LLM classifier) that blocks before the router, documents and web pages screened for hidden instructions, passages fenced and flagged in the prompt, an output guard that redacts secrets and card numbers, removes images and unknown links and checks the answer's numbers, an attack set that measures detection and false alarms in CI | OWASP Top 10 for LLM applications, direct and indirect prompt injection, defence in depth |
 | 14b | `14b-nemo-guardrails` | *Optional.* The same guardrails with NVIDIA NeMo Guardrails: NeMo's self check on the input (after our free rules) and on the output (after our redaction), four guards compared on the same attack set, and NeMo's own evaluation: policies, an LLM judge, the bot with and without rails | Guardrail frameworks, evaluating rails with an LLM judge, how far to trust the judge |
-| 15 | `15-performance` *(coming)* | Where the latency goes, a semantic cache and an exact-match cache, async and batching, model routing, cost per request and per user | Performance and cost optimization |
+| 15 | `15-performance` | Every step timed and every model call priced, an exact-match answer cache (and a semantic one, measured on paraphrases and near misses), parallel searches and batched model calls, model routing (a cheap model for easy questions, a strong one for hard ones), token budgets, cost per request and per user with a daily budget | Performance and cost optimization: measure, then optimize |
+| 16 | `16-observability` *(coming)* | Structured logs and request ids, tracing (LangSmith or OpenTelemetry), metrics dashboards, Cloud Logging and Cloud Trace, a 👍/👎 feedback loop | Observability for LLM apps |
 | … | *more coming* | See [syllabus.md](syllabus.md) | v0.5 … v1.0 |
 
 ### Getting the code
@@ -74,6 +75,7 @@ Check out each branch in order. After **every** checkout, run `uv sync`: each se
 | 13 · Testing | `git checkout 13-testing` | `uv sync` · `uv run pytest` · integration: `docker compose up -d qdrant redis postgres`, then `uv run --extra redis --extra postgres pytest --integration -m integration` · with a key: `uv run pytest --live -m live` | [sections/13-testing/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/13-testing/sections/13-testing/README.md) |
 | 14 · Guardrails | `git checkout 14-guardrails` | `uv sync` · copy the new **Guardrails** block from `.env.example` into `.env` (the defaults are on) · `uv run python -m evals.attacks` (no key needed) · then start the API and the UI as in 7 | [sections/14-guardrails/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/14-guardrails/sections/14-guardrails/README.md) |
 | 14b · NeMo Guardrails (optional) | `git checkout 14b-nemo-guardrails` | `uv sync --extra nemo` · `uv run python -m evals.attacks --compare` (API key) · `INPUT_GUARD=nemo NEMO_OUTPUT_CHECK=true` in `.env` to run the app with NeMo | [sections/14b-nemo-guardrails/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/14b-nemo-guardrails/sections/14b-nemo-guardrails/README.md) |
+| 15 · Performance and cost | `git checkout 15-performance` | `uv sync` · copy the new **Performance and cost** block from `.env.example` into `.env` · `uv run python -m app.cli ask "..." --trace` shows each step's time and the cost · `uv run python -m evals.perf` (API key) | [sections/15-performance/README.md](https://github.com/krishnaik06/AIsystemdesign/blob/15-performance/sections/15-performance/README.md) |
 
 **Why `reset` before `ingest`?** Sections 2 and 3 change how chunks are cut and identified, so the
 chunks stored by the previous section don't match the new ones. `reset` empties the vector store
@@ -106,6 +108,7 @@ git diff 11-multi-tenant 12-evaluation -- evals/ prompts/ .github/
 git diff 12-evaluation 13-testing -- tests/ .github/
 git diff 13-testing 14-guardrails -- app/guardrails/ app/graph/guards.py prompts/
 git diff 14-guardrails 14b-nemo-guardrails -- app/guardrails/ evals/
+git diff 14b-nemo-guardrails 15-performance -- app/usage/ app/cache/ app/graph/ evals/
 ```
 
 ### Tips
@@ -113,7 +116,7 @@ git diff 14-guardrails 14b-nemo-guardrails -- app/guardrails/ evals/
 | Situation | Command |
 |---|---|
 | Which branch am I on? | `git branch --show-current` |
-| Get the latest version of a section | `git checkout 14b-nemo-guardrails && git pull` |
+| Get the latest version of a section | `git checkout 15-performance && git pull` |
 | `git checkout` says *"pathspec '09-…' did not match"* | Your clone doesn't know the new branch yet: `git fetch origin`, then check out again |
 | Still *"did not match"* after `git fetch` | The repo was cloned with `--single-branch` or `--depth 1`, so it follows only one branch. Run `git remote set-branches origin "*"`, then `git fetch origin`, then check out again |
 | `git checkout` refuses: *"your local changes would be overwritten"* | Keep them: `git stash` (bring back later with `git stash pop`) · or throw them away: `git restore .` |
@@ -143,14 +146,17 @@ git diff 14-guardrails 14b-nemo-guardrails -- app/guardrails/ evals/
 │   ├── 12-evaluation/
 │   ├── 13-testing/
 │   ├── 14-guardrails/
-│   └── 14b-nemo-guardrails/
+│   ├── 14b-nemo-guardrails/
+│   └── 15-performance/
 ├── app/                 ← the DocuMind application (grows every section)
 │   ├── api/             ← the HTTP API: FastAPI routes, schemas, services (from 06)
 │   ├── auth/            ← users, API keys, tokens and access rules: who may see what (from 11)
+│   ├── cache/           ← the answer cache: exact and semantic (from 15)
 │   ├── guardrails/      ← input and output guards, document screening: every input may attack (from 14); NeMo Guardrails in nemo_config/ (14b)
 │   ├── memory/          ← conversations: session stores, context window, summaries (from 08)
-│   └── tools/           ← web search and the company database, for the graph and the agent (from 09)
-├── evals/               ← the golden dataset, metrics, an LLM judge and the CI quality gate (from 12)
+│   ├── tools/           ← web search and the company database, for the graph and the agent (from 09)
+│   └── usage/           ← time, tokens and cost per request; prices; the per-user ledger (from 15)
+├── evals/               ← the golden dataset, metrics, an LLM judge and the CI quality gate (from 12); perf.py, cache_eval.py (15)
 ├── prompts/             ← every prompt as a versioned YAML file (from 05)
 ├── ui/                  ← the Streamlit chat app (from 07: a client of the API, ui/client.py)
 ├── tests/               ← automated tests: unit (offline, fake models), integration/ and live/ (from 13)
