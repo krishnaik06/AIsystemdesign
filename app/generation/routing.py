@@ -2,7 +2,7 @@
 Section 15: spend the money where it changes the answer.
 
 MODEL ROUTING. Most questions are easy ("how many days of leave?": one passage, one
-number) and gpt-4o-mini answers them as well as gpt-4o, at 1/16 of the price. A few are
+number) and gpt-4o-mini answers them nearly as well as gpt-4o, at 1/16 of the price. A few are
 hard: compare two policies, add numbers up, explain why. Those go to STRONG_MODEL.
 
     MODEL_ROUTING=off     every answer: LLM_MODEL

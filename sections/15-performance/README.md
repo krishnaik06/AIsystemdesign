@@ -250,10 +250,12 @@ in a worker thread, so 40 requests can wait on OpenAI at the same time. Measured
 `evals.perf --concurrent 8`:
 
 ```
-CONCURRENCY_RESULTS
+   1 at once: 36 questions in 181.2 s =  11.9 per minute · each: p50 5.01 s, p95 11.72 s
+   8 at once: 36 questions in  28.0 s =  77.1 per minute · each: p50 5.26 s, p95 10.52 s
 ```
 
-Threads are fine while the server waits on a few dozen calls at once. `async` (LangGraph's
+**6.5× the throughput, and each question is barely slower.** Threads are fine while the
+server waits on a few dozen calls at once. `async` (LangGraph's
 `ainvoke`, `ChatOpenAI.ainvoke`, `async def` routes) pays off with **hundreds** of
 concurrent streams: one thread per waiting request then costs memory, and the thread
 pool becomes the limit. The change is mechanical but touches every node, so measure your
@@ -263,7 +265,7 @@ answer to "slow work in a request".
 ## 🛠️ 15.6 Model routing: a cheap model for easy questions, a strong one for hard ones
 
 Most questions are easy ("how many days of leave?": one passage, one number), and
-gpt-4o-mini answers them as well as gpt-4o at 1/16 of the price. `MODEL_ROUTING=rules`
+gpt-4o-mini answers them nearly as well as gpt-4o at 1/16 of the price. `MODEL_ROUTING=rules`
 (`app/generation/routing.py`) sends the hard ones to `STRONG_MODEL`, **for the answer
 only** (the router, the reranker and the grader stay cheap):
 
@@ -288,13 +290,26 @@ Does it pay? `evals.perf --compare-routing --judge` answers the golden questions
 ways:
 
 ```
-ROUTING_RESULTS
+                        correct  judge  strong     p50     cost/q  per 1,000
+all gpt-4o-mini            0.77   0.77    0/36   5.01s $  0.00050 $     0.50
+routed                     0.77   0.78    0/36   4.77s $  0.00040 $     0.40
+all gpt-4o                 0.83   0.87   32/36   3.99s $  0.00935 $     9.35
 ```
 
-ROUTING_TAKEAWAY
+An honest result: **the rules sent none of the 36 golden questions to gpt-4o.** The
+golden set has no "compare" or "why" questions, so routed = all cheap (the cost
+difference is noise: different questions fell back to the web). The comparison question
+in the CLI demo was routed, at 8× the cost of an easy one.
 
-A classifier (the cheap model asked "easy or hard?", or a small trained model) decides
-better than rules, for one more call: exercise 3.
+And gpt-4o everywhere is better (0.83 vs 0.77 correct) at **19× the cost**, but look
+where it wins: `berlin-manager`, `revenue-europe-q3`, `segment-chart` (the database
+route) and `phishing` (sent to small talk by the cheap router). The gains are in the
+**router and text-to-SQL**, steps routing doesn't touch. The lesson of 15.1 again:
+measure per step, then route the step that needs it (exercise 3: a strong model for
+`write_sql` only).
+
+A classifier (the cheap model asked "easy or hard?", or a small trained model) may pick
+better than rules, for one more call. Measure it the same way: exercise 3.
 
 ## 🎓 15.7 Token budgets, and OpenAI's prompt cache
 
@@ -405,8 +420,9 @@ What to look for:
    `evals.run` for the quality. Is the reranker's 30% of the latency worth it?
 2. Run the grader and the reranker at the same time: the grader doesn't need the
    reranker's scores, only its top passages. What does it save, and what breaks?
-3. Replace the routing rules with a classifier: the cheap model answers "easy" or
-   "hard". Compare its picks with the rules on the golden set: agreement, cost, quality.
+3. Route by step, not by question: `STRONG_MODEL` for text-to-SQL only (the database
+   route lost the most with gpt-4o-mini). Measure it with `--compare-routing`. Then try a
+   classifier (the cheap model answers "easy" or "hard") instead of the rules.
 4. Add 20 of your own question pairs to `cache_pairs.v1.jsonl`. Where is your threshold?
 5. Find the `CONTEXT_TOKEN_BUDGET` where `evals.run`'s correctness starts to drop.
 6. Make the semantic cache scale: store the question vectors in the vector database
