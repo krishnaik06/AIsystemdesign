@@ -235,11 +235,15 @@ def test_upload_ingests_in_the_background_then_chat_finds_it(api_settings, tmp_p
         assert response.status_code == 202
         job = response.json()
         assert job["status"] == "queued" and job["files"] == [
-            {"name": "leave.md", "chunks": None, "error": None}]
+            {"name": "leave.md", "chunks": None, "error": None, "status": "queued",
+             "action": None, "added": None, "removed": None, "seconds": None}]
 
         # TestClient runs background tasks before returning, so the job is finished
         job = client.get(f"/jobs/{job['id']}").json()
         assert job["status"] == "done" and job["chunks"] > 0
+        [done] = job["files"]
+        assert done["status"] == "done" and done["action"] == "added"
+        assert done["added"] == job["chunks"] and done["removed"] == 0
         assert client.get("/documents").json()["documents"] == [
             {"source": "leave.md", "chunks": job["chunks"], "group": "everyone"}]
 
@@ -316,7 +320,8 @@ def test_the_module_app_has_every_endpoint():
     assert set(module_app.openapi()["paths"]) == {
         "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}",
         "/info", "/sessions", "/sessions/{session_id}", "/images/{name}",
-        "/auth/token", "/me", "/usage", "/feedback"}  # /metrics: not in the docs
+        "/auth/token", "/me", "/usage", "/feedback",
+        "/documents/reindex", "/documents/{source}"}  # /metrics: not in the docs
 
 
 def test_docs_example_body_has_no_filters(api_settings):

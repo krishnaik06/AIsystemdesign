@@ -62,6 +62,12 @@ DocuMind command line.
     uv run python -m app.cli ask "How many days of annual leave?" --cache exact   # a hit
     uv run python -m app.cli ask "Compare the leave and the sick-leave rules" --routing
     uv run python -m app.cli usage                   # tokens and cost per user (the ledger)
+
+    Section 17: ingest is incremental. Unchanged files are skipped, changed ones updated:
+    uv run python -m app.cli ingest                  # again: every file "unchanged", 0 calls
+    uv run python -m app.cli delete travel_policy.md # its chunks, and its index record
+    uv run python -m app.cli reindex                 # after CHUNK_SIZE=...: the stale files
+    uv run python -m app.workers                     # a worker (INGEST_QUEUE=redis)
 """
 
 import argparse
@@ -69,6 +75,7 @@ import sqlite3
 import sys
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from app.auth import User, UserStore, allowed_routes, issue_token, scoped
 from app.cache import AnswerCache
@@ -77,8 +84,9 @@ from app.generation.prompts import PROMPT_DIR, load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import create_graph
 from app.guardrails import OutputGuard
+from app.ingestion.index import DocumentIndex, delete_file, files_in, index_file
 from app.ingestion.metadata import source_label
-from app.ingestion.pipeline import chunk_path, ingest
+from app.ingestion.pipeline import chunk_path
 from app.memory import ConversationMemory, Session, SessionNotFound
 from app.memory.context import count_tokens
 from app.providers.embeddings import get_embeddings
@@ -107,18 +115,60 @@ def format_sources(documents) -> str:
     )
 
 
-def cmd_ingest(path: str, tenant: str | None = None, group: str = "everyone") -> None:
+def cmd_ingest(path: str, tenant: str | None = None, group: str = "everyone",
+               force: bool = False) -> None:
     settings = get_settings()
     vector_store = get_vector_store(settings, get_embeddings(settings))
     if settings.image_descriptions == "llm":
         print("🖼️  Describing images with a vision model: one call per image (Section 10)")
     tenant = tenant or settings.default_tenant
-    count = ingest(path, vector_store, settings, tenant=tenant, group=group)
-    forget_cached_answers(settings)
-    print(f"✅ Stored {count} chunks from {path} for {tenant} · group {group}"
+    index = DocumentIndex.from_settings(settings)  # Section 17: what is stored, per file
+    results = [index_file(file, vector_store, settings, index, tenant=tenant, group=group,
+                          force=force) for file in files_in(path)]
+    for r in results:
+        print(f"  {r.action:9} {r.source:40} {r.chunks:4} chunks"
+              + (f"  (+{r.added} −{r.removed})" if r.action == "updated" else ""))
+    if any(r.action != "unchanged" for r in results):
+        forget_cached_answers(settings)
+    changed = Counter(r.action for r in results)
+    print(f"✅ {len(results)} files for {tenant} · group {group}: "
+          + ", ".join(f"{n} {action}" for action, n in sorted(changed.items()))
+          + f" · {sum(r.added for r in results)} chunks embedded"
+          f", {sum(r.removed for r in results)} removed"
           f" (strategy: {settings.chunk_strategy}"
           f", context: {settings.contextual_chunks}, PDFs: {settings.pdf_parser}"
           f", images: {settings.image_descriptions})")
+
+
+def cmd_delete(source: str, tenant: str | None = None) -> None:
+    """Section 17: remove one document's chunks (and its index record)."""
+    settings = get_settings()
+    tenant = tenant or settings.default_tenant
+    vector_store = get_vector_store(settings, get_embeddings(settings))
+    count = delete_file(source, vector_store, DocumentIndex.from_settings(settings), tenant)
+    forget_cached_answers(settings)
+    print(f"🗑️  {source} ({tenant}): " + (f"{count} chunks deleted" if count
+                                          else "deleted by filter (it wasn't in the index)"))
+
+
+def cmd_reindex(everything: bool = False, tenant: str | None = None) -> None:
+    """Section 17: re-ingest the files chunked with other settings (or every file)."""
+    settings = get_settings()
+    index = DocumentIndex.from_settings(settings)
+    records = index.records(tenant) if everything else index.stale(settings, tenant)
+    if not records:
+        print("✅ Nothing to re-index: every file was chunked with today's settings")
+        return
+    vector_store = get_vector_store(settings, get_embeddings(settings))
+    for record in records:
+        if not Path(record.path).exists():
+            print(f"  ⚠️  {record.source}: {record.path} is gone: delete it, or ingest it again")
+            continue
+        r = index_file(record.path, vector_store, settings, index, tenant=record.tenant,
+                       group=record.group, force=True)
+        print(f"  re-indexed {record.tenant}/{r.source}: {r.chunks} chunks"
+              f" (+{r.added} −{r.removed})")
+    forget_cached_answers(settings)
 
 
 def cmd_inspect(path: str, limit: int = 5, content_type: str | None = None) -> None:
@@ -391,6 +441,9 @@ def cmd_feedback(days: int = 30, down_only: bool = False) -> None:
 def cmd_reset() -> None:
     settings = get_settings()
     clear_vector_store(get_vector_store(settings, get_embeddings(settings)))
+    index = DocumentIndex.from_settings(settings)  # Section 17: nothing is stored now
+    for tenant in {r.tenant for r in index.records()}:
+        index.remove(tenant)
     forget_cached_answers(settings)
     print(f"🗑️  {settings.vector_store} collection '{settings.collection_name}' emptied")
 
@@ -559,6 +612,15 @@ def main() -> None:
     ingest_parser.add_argument("--tenant", help="whose documents (default: DEFAULT_TENANT)")
     ingest_parser.add_argument("--group", default="everyone",
                                help="who in the tenant may read them (default: everyone)")
+    ingest_parser.add_argument("--force", action="store_true",
+                               help="re-chunk and store even unchanged files (Section 17)")
+    delete_parser = commands.add_parser("delete", help="delete one document (Section 17)")
+    delete_parser.add_argument("source", help="its file name, e.g. travel_policy.md")
+    delete_parser.add_argument("--tenant", help="whose (default: DEFAULT_TENANT)")
+    reindex_parser = commands.add_parser("reindex",
+                                         help="re-ingest files chunked with old settings")
+    reindex_parser.add_argument("--all", action="store_true", help="every file, stale or not")
+    reindex_parser.add_argument("--tenant", help="only this tenant's files")
     inspect_parser = commands.add_parser("inspect", help="show the chunks, without storing")
     inspect_parser.add_argument("path", nargs="?", default=str(ROOT / "data" / "sample"))
     inspect_parser.add_argument("-n", "--limit", type=int, default=5, help="chunks to print")
@@ -603,7 +665,11 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "ingest":
-        cmd_ingest(args.path, args.tenant, args.group)
+        cmd_ingest(args.path, args.tenant, args.group, args.force)
+    elif args.command == "delete":
+        cmd_delete(args.source, args.tenant)
+    elif args.command == "reindex":
+        cmd_reindex(args.all, args.tenant)
     elif args.command == "inspect":
         cmd_inspect(args.path, args.limit, args.content_type)
     elif args.command == "ask":

@@ -259,6 +259,14 @@ class FileResult(BaseModel):
     name: str
     chunks: int | None = None  # set once the file is ingested
     error: str | None = None
+    # Section 17: each file is its own task (a worker each, with Redis)
+    status: JobStatus = "queued"
+    action: Literal["added", "updated", "unchanged"] | None = Field(
+        None, description="added · updated (new chunks stored, stale ones deleted) · "
+                          "unchanged (same bytes and settings: skipped, no model call)")
+    added: int | None = Field(None, description="Chunks embedded and stored this time")
+    removed: int | None = Field(None, description="Old chunks deleted")
+    seconds: float | None = None
 
 
 class Job(BaseModel):
@@ -268,6 +276,7 @@ class Job(BaseModel):
     status: JobStatus
     files: list[FileResult]
     chunks: int = Field(0, description="Chunks stored so far, all files together")
+    kind: Literal["ingest", "reindex"] = "ingest"  # Section 17
 
 
 class DocumentInfo(BaseModel):

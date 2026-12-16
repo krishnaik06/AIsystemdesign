@@ -16,19 +16,21 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 16 · Observability"
-BRANCH = "16-observability"
-PREVIOUS = "15-performance"  # the branch before this one (None: this is the first)
+SECTION = "Section 17 · Scalable ingestion with background workers"
+BRANCH = "17-ingestion-workers"
+PREVIOUS = "16-observability"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
     ("Files", ".md .pdf .docx .html .csv\n.png .jpg · uploaded by an admin", False),
+    ("Queue", "one task per file · Redis\n→ any number of workers", True),
+    ("Index", "same hash + settings?\nskip: 0 model calls", True),
     ("Loaders", "PDFs: text + tables\n+ images → descriptions", False),
     ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", False),
     ("Context", "optional: an LLM sentence,\nbatched: MAX_CONCURRENCY", False),
     ("Screen", "invisible characters out\ninstructions → flag / drop", False),
     ("Stamp", "+ tenant and group\non every chunk", False),
-    ("Vector store", "Chroma or Qdrant\nids include the tenant", False),
+    ("Vector store", "only new ids added ·\ngone ids deleted", True),
 ]
 QUERY = [
     ("Question", "UI → POST /chat/stream\n+ a token or API key", False),
@@ -42,16 +44,25 @@ QUERY = [
     ("Answer", "token budget · hard?\n→ the strong model", False),
     ("Output guard", "redact · no images, unknown\nlinks, HTML · grounding", False),
     ("Ledger", "time · tokens · $ per user\ndaily budget → 429", False),
-    ("Observe", "request id · trace · log line\nmetrics · 👍/👎 on the answer", True),
+    ("Observe", "request id · trace · log line\nmetrics · 👍/👎 on the answer", False),
+]
+# Section 17: an upload is a job; each file is a task a worker picks up.
+WORKERS = [
+    ("Upload", "POST /documents → 202\nfiles saved · a job id", True),
+    ("Job", "Redis hash: status per file\nsurvives an API restart", True),
+    ("Queue", "RQ · INGEST_QUEUE=redis\none task per file", True),
+    ("Workers", "python -m app.workers\n× N: files in parallel", True),
+    ("Retry", "network / 429 / 5xx → again\nbad file → failed, at once", True),
+    ("Index", "added · updated · unchanged\nDELETE · reindex (stale)", True),
 ]
 # Section 16: see what happens to every request, after the fact and as it happens.
 OBSERVABILITY = [
-    ("Request id", "X-Request-ID · a contextvar\n+ the caller's traceparent", True),
-    ("Logs", "JSON: request_id, trace_id\nLOG_FORMAT · Cloud Logging", True),
-    ("Traces", "LangSmith · OpenTelemetry\n→ Jaeger · Cloud Trace", True),
-    ("Metrics", "GET /metrics → Prometheus\n→ Grafana · alert rules", True),
-    ("Feedback", "👍/👎 → POST /feedback\n→ the LangSmith run", True),
-    ("Evals", "👎 → evals/feedback.py\n→ the next golden set", True),
+    ("Request id", "X-Request-ID · a contextvar\n+ the caller's traceparent", False),
+    ("Logs", "JSON: request_id, trace_id\nLOG_FORMAT · Cloud Logging", False),
+    ("Traces", "LangSmith · OpenTelemetry\n→ Jaeger · Cloud Trace", False),
+    ("Metrics", "GET /metrics → Prometheus\n→ Grafana · alert rules", False),
+    ("Feedback", "👍/👎 → POST /feedback\n→ the LangSmith run", False),
+    ("Evals", "👎 → evals/feedback.py\n→ the next golden set", False),
 ]
 # Section 15: measure, then spend the time and the money where they change the answer.
 PERFORMANCE = [
@@ -135,7 +146,7 @@ AGENT = [
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES = {"cache_lookup", "cache_store"}  # Section 15: around every graph
+GOLD_NODES: set[str] = set()  # Section 17 changes ingestion, not the graph
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
@@ -211,6 +222,11 @@ MODULES = [
     ("Seed data", "data/database/", "northwind.sql + expense_claims.csv + budgets.csv"),
     ("Sample report", "data/sample/*.pdf", "The annual report: 2 tables, 2 charts"),
     ("New prompts", "prompts/", "describe_image v1 · router v3 · sql v2 · agent v2"),
+    ("Doc index", "app/ingestion/index.py", "Per file: hash, settings, chunk ids → skip/update"),
+    ("Jobs", "app/workers/jobs.py", "Upload jobs: in memory, or a Redis hash per job"),
+    ("Tasks", "app/workers/tasks.py", "One file: index it · retry transient errors"),
+    ("Queue", "app/workers/queue.py", "INGEST_QUEUE: inline (in the API) · redis (RQ)"),
+    ("Worker", "app/workers/__main__.py", "python -m app.workers: runs queued files"),
     ("Logs", "app/observability/logs.py", "JSON lines · request_id · Cloud Logging fields"),
     ("Metrics", "app/observability/metrics.py", "Prometheus counters and histograms"),
     ("Traces", "app/observability/tracing.py", "LangSmith tracer · OpenTelemetry callback"),
@@ -224,7 +240,7 @@ MODULES = [
     ("API wiring", "app/api/deps.py", "Hands each route its service · current_user()"),
     ("API errors", "app/api/errors.py", "Every failure → {error: {code, message, request_id}}"),
     ("API info", "app/api/routes/info.py", "GET /info: settings, menus, prompts, graph"),
-    ("CLI", "app/cli.py", "ask --as USER, users, ingest --tenant --group, db, serve"),
+    ("CLI", "app/cli.py", "ingest (incremental) · delete · reindex · ask --as · serve"),
     ("Memory view", "ui/memory_view.py", "🧠 Memory: what the model sees of this conversation"),
     ("UI", "ui/streamlit_app.py", "This app: input and output only, over HTTP"),
     ("UI client", "ui/client.py", "Every call the UI makes: one method per endpoint"),
@@ -234,17 +250,17 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Section 16 makes every request visible: what happened, how long it took, what it cost,
-and whether the user liked the answer.** The answers don't change.
+**Section 17 makes ingestion incremental, and lets it run outside the API.**
+The answers don't change, except that an edited document no longer leaves its old chunks.
 
-- **One id everywhere:** the `request_id` is in the header, the response, every log line,
-  the trace and the feedback. `LOG_FORMAT=json` writes one JSON object per line.
-- **Traces:** `TRACING=langsmith`, `otel` or `both`. OpenTelemetry spans (HTTP request →
-  graph → node → model call, with tokens) go to Jaeger locally, Cloud Trace on Google Cloud.
-- **Metrics:** `GET /metrics` for Prometheus: requests, p95 latency, tokens, cost, errors.
-  `docker compose up -d prometheus grafana jaeger` starts the stack with a dashboard.
-- **Feedback:** 👍/👎 under every answer → `POST /feedback` → LangSmith;
-  `evals/feedback.py` turns the 👎 into candidate golden questions.
+- **Incremental index** (`INDEX_DB`): per file, its hash, the chunking settings and its
+  chunk ids. Unchanged → skipped. Changed → only the new chunks are embedded, the old
+  ones deleted. `DELETE /documents/{source}` removes one document.
+- **Re-index:** change `CHUNK_SIZE` (or the embedding model) and the files are "stale":
+  `POST /documents/reindex` or `cli reindex` re-ingests just those.
+- **Workers:** `INGEST_QUEUE=redis` puts one task per file on a Redis queue (RQ);
+  `python -m app.workers` runs them, as many workers as you start. Jobs live in Redis,
+  so they survive an API restart. Network and rate-limit errors are retried.
 """
 
 
@@ -308,6 +324,12 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Background workers: ingestion off the API (Section 17)")
+    st.graphviz_chart(pipeline_dot(WORKERS, "EVERY UPLOAD · INGEST_QUEUE=redis"),
+                      width="stretch")
+    st.caption("The API only saves the files and answers 202. Workers do the slow part "
+               "(loading, chunking, embedding), each file on its own, and only what changed.")
 
     st.markdown("#### Observability: logs, traces, metrics, feedback (Section 16)")
     st.graphviz_chart(pipeline_dot(OBSERVABILITY, "EVERY REQUEST · ONE REQUEST ID"),
@@ -445,4 +467,5 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
         ("Tracing", server.get("tracing", "off")),
         ("Metrics", server.get("metrics", "off")),
         ("Feedback", server.get("feedback", "off")),
+        ("Ingestion", server.get("ingestion", "in the API process")),  # Section 17
     ]

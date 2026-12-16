@@ -231,7 +231,8 @@ def test_architecture_view_is_drawn_from_the_api(ui_for, ui_settings):
     assert not at.exception
     assert "What's different from the previous branch" in page_text(at)
     charts = at.get("graphviz_chart")
-    assert len(charts) == 14  # ingestion, question, observability, performance, guardrails,
+    assert len(charts) == 15  # ingestion, question, workers, observability, performance,
+    #                          guardrails,
     #                          testing,
     #                          evaluation, tenancy, multi-modal, CSV → SQL, corrective,
     #                          agent, UI ↔ API, the graph

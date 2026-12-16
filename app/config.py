@@ -41,6 +41,7 @@ ModelRouting = Literal["off", "rules"]
 LogFormat = Literal["text", "json"]  # Section 16
 TracingMode = Literal["off", "langsmith", "otel", "both"]
 OtelExporter = Literal["console", "otlp", "gcp"]
+IngestQueue = Literal["inline", "redis"]
 
 
 class Settings(BaseSettings):
@@ -264,6 +265,21 @@ class Settings(BaseSettings):
     # Feedback: every answer is kept here, so a 👍/👎 can point at it (POST /feedback)
     feedback_db: str = "storage/feedback.db"
     feedback_keep_days: int = 30  # answers older than this are deleted
+
+    # ---- Ingestion workers (Section 17) ----
+    # Who ingests uploads:
+    #   inline  the API process itself, after answering (FastAPI background task): no
+    #           extra process, but jobs are lost on restart and can't use other machines
+    #   redis   a queue in Redis (REDIS_URL): one job per file, run by workers
+    #           (uv run python -m app.workers), as many as you start, with retries.
+    #           Needs: uv sync --extra workers
+    ingest_queue: IngestQueue = "inline"
+    # What each file's chunks are (hash, settings, chunk ids): unchanged files are
+    # skipped, changed ones updated, deleted ones removed (Section 17)
+    index_db: str = "storage/index.db"
+    ingest_retries: int = 2  # a file that failed on a network error is tried again
+    ingest_job_timeout: int = 900  # seconds one file may take before its worker stops it
+    job_ttl_days: int = 7  # job statuses are kept this long in Redis
 
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":

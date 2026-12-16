@@ -53,6 +53,10 @@ nemo = [
 gcp = [
     "opentelemetry-exporter-gcp-trace>=1.9",
 ]
+workers = [
+    "redis>=5",
+    "rq>=2.0",
+]
 
 [dependency-groups]
 dev = [

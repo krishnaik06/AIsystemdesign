@@ -324,7 +324,9 @@ def process(client: api.DocuMindClient, files: list[tuple[str, bytes]],
     with st.status("Uploading…", expanded=False) as status:
         job = client.upload(files, group)
         while job["status"] in ("queued", "running"):
-            status.update(label=f"Loading, chunking and embedding… ({job['status']})")
+            finished = sum(f["status"] in ("done", "failed") for f in job["files"])
+            status.update(label=f"Loading, chunking and embedding… ({job['status']}: "
+                                f"{finished}/{len(job['files'])} files)")
             time.sleep(0.5)
             job = client.job(job["id"])
         status.update(label="Done", state="complete" if job["status"] == "done" else "error")
@@ -334,7 +336,7 @@ def process(client: api.DocuMindClient, files: list[tuple[str, bytes]],
 # ---------------------------------------------------------------
 # Connect: everything below comes from the API
 # ---------------------------------------------------------------
-SUBTITLE = "Section 14 — Guardrails and security"
+SUBTITLE = "Section 17 — Scalable ingestion with background workers"
 client = get_client()
 try:
     auth_on = client.health().get("auth") == "on"  # GET /health: open, no key needed
@@ -431,16 +433,27 @@ with st.sidebar:
         for result in job["files"]:
             if result["error"]:
                 st.warning(f"{result['name']}: {result['error']}")
+            elif result.get("action"):  # Section 17: added · updated · unchanged
+                change = (f" (+{result['added']} −{result['removed']})"
+                          if result["action"] == "updated" else "")
+                st.caption(f"{result['name']}: {result['action']}{change}")
     if message := st.session_state.pop("upload_error", None):
         st.error(message)
 
     files = sorted({d["source"] for d in kb["documents"]})
-    for doc in kb["documents"]:
+    for n, doc in enumerate(kb["documents"]):
         locked = doc.get("group") not in (None, "everyone")  # Section 11: a group's only
-        st.markdown(f'<div class="kb-file">{"🔒" if locked else "📄"} '
-                    f'{html.escape(doc["source"])}'
-                    + (f' · {html.escape(doc["group"])}' if locked else "") + '</div>',
-                    unsafe_allow_html=True)
+        name, remove = st.columns([7, 1], vertical_alignment="center") if can_upload else (
+            st.container(), None)
+        name.markdown(f'<div class="kb-file">{"🔒" if locked else "📄"} '
+                      f'{html.escape(doc["source"])}'
+                      + (f' · {html.escape(doc["group"])}' if locked else "") + '</div>',
+                      unsafe_allow_html=True)
+        # Section 17: delete one document (DELETE /documents/{source})
+        if remove is not None and remove.button("✕", key=f"delete-{n}",
+                                                help=f"Delete {doc['source']}"):
+            client.delete_document(doc["source"])
+            st.rerun()
     st.metric("Document chunks", kb["total_chunks"])
 
     # Metadata filter: search only the chosen files (none chosen = search everything)

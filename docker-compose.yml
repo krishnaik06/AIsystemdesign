@@ -11,6 +11,8 @@ services:
 
   # Section 8: session stores. SESSION_STORE=redis or postgres in .env (+ the extra:
   # uv sync --extra redis / --extra postgres). The default, sqlite, needs no server.
+  # Section 17: also the ingestion queue and job statuses (INGEST_QUEUE=redis). Several
+  # workers need qdrant too: Chroma's local files are not safe for several processes.
   redis:
     image: redis:7
     ports:

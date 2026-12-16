@@ -84,10 +84,10 @@ def add_context(chunks: list[Document], documents: list[Document], settings: Set
     return chunks
 
 
-def ingest(path: str | Path, vector_store: VectorStore, settings: Settings,
-           llm: BaseChatModel | None = None, *, tenant: str | None = None,
-           group: str = EVERYONE) -> int:
-    """Load, chunk and store everything at `path`. Returns the number of chunks stored.
+def prepare(path: str | Path, settings: Settings, llm: BaseChatModel | None = None, *,
+            tenant: str | None = None, group: str = EVERYONE) -> list[Document]:
+    """Load, chunk, add context, screen and stamp everything at `path`: the chunks, ready
+    to be embedded and stored (Section 17: the index decides which of them to store).
 
     Section 11: every chunk is stamped with its tenant (default: DEFAULT_TENANT) and the
     group that may read it. Searches filter on both (app/auth/access.py).
@@ -107,6 +107,18 @@ def ingest(path: str | Path, vector_store: VectorStore, settings: Settings,
     today = date.today().isoformat()
     for chunk in chunks:
         chunk.metadata.update(ingested_at=today, tenant=tenant, group=group)
+    return chunks
+
+
+def ingest(path: str | Path, vector_store: VectorStore, settings: Settings,
+           llm: BaseChatModel | None = None, *, tenant: str | None = None,
+           group: str = EVERYONE) -> int:
+    """Load, chunk and store everything at `path`. Returns the number of chunks stored.
+
+    Section 17: this adds, it never removes. Ingest a CHANGED file and its old chunks stay
+    next to the new ones. app/ingestion/index.py (index_file) does it properly.
+    """
+    chunks = prepare(path, settings, llm, tenant=tenant, group=group)
     if chunks:
         # The vector store embeds the chunks for us, using its embedding model.
         vector_store.add_documents(chunks, ids=[chunk_id(c) for c in chunks])

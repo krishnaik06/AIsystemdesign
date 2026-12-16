@@ -22,6 +22,7 @@ browser session only: client.as_user(token).
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from pydantic import AliasChoices, Field, SecretStr
@@ -103,6 +104,15 @@ class DocuMindClient:
         Section 11: `group` = who in the tenant may read them."""
         parts = [("files", (name, content)) for name, content in files]
         return self._call("POST", "/documents", files=parts, data={"group": group}).json()
+
+    def delete_document(self, source: str) -> None:
+        """DELETE /documents/{source} (Section 17): one document's chunks."""
+        self._call("DELETE", f"/documents/{quote(source, safe='')}")
+
+    def reindex(self, everything: bool = False) -> dict | None:
+        """POST /documents/reindex (Section 17): a job, or None if nothing was stale."""
+        response = self._call("POST", "/documents/reindex", params={"everything": everything})
+        return response.json() if response.status_code == 202 else None
 
     def job(self, job_id: str) -> dict:
         """GET /jobs/{id}: queued → running → done (or failed)."""

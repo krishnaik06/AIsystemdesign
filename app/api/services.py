@@ -42,7 +42,6 @@ from app.api.schemas import (
     CitationOut,
     DocumentInfo,
     DocumentList,
-    FileResult,
     GraphEdge,
     GraphInfo,
     Job,
@@ -68,9 +67,10 @@ from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
 from app.graph.builder import get_cache, graph_from_store
 from app.guardrails import OutputGuard
+from app.ingestion.index import DocumentIndex, delete_file
 from app.ingestion.loaders import SUPPORTED
 from app.ingestion.metadata import source_label
-from app.ingestion.pipeline import image_folder, ingest
+from app.ingestion.pipeline import image_folder
 from app.memory import ConversationMemory, Session, SessionNotFound
 from app.memory.context import count_tokens
 from app.memory.store import InMemorySessionStore
@@ -88,6 +88,7 @@ from app.retrieval.filters import python_filter
 from app.retrieval.reranker import available_rerankers
 from app.usage import Price, Usage, UsageLedger, UsageTracker, price_table
 from app.usage.ledger import Totals, today
+from app.workers import Ingestor, InlineQueue, MemoryJobStore
 
 log = logging.getLogger("documind.api")
 MISSING_KEY = "OPENAI_API_KEY is not set: copy .env.example to .env and add your key."
@@ -384,19 +385,23 @@ class SessionService:
 # Documents
 # ---------------------------------------------------------------
 class DocumentService:
-    """Accept uploads, ingest them in the background, and report progress."""
+    """Accept uploads, hand them to the ingestion queue, and report progress.
+
+    Section 17: each file is indexed incrementally (app/ingestion/index.py), by the API
+    process (INGEST_QUEUE=inline) or by workers (redis). Job statuses live in the job
+    store: this process's memory (inline) or Redis (shared with the workers)."""
 
     def __init__(self, vector_store: VectorStore, settings: Settings,
-                 llm: BaseChatModel | None = None, cache: AnswerCache | None = None):
+                 llm: BaseChatModel | None = None, cache: AnswerCache | None = None, *,
+                 index: DocumentIndex | None = None, jobs=None, queue=None):
         self.vector_store, self.settings, self.llm = vector_store, settings, llm
         self.cache = cache  # Section 15: new or deleted documents → forget cached answers
         self.upload_dir = ROOT / settings.upload_dir
         self.max_bytes = settings.max_upload_mb * 1024 * 1024
-        # Jobs live in memory: lost on restart, and not shared between several server
-        # processes. Fine for one server; production keeps them in Redis or a database.
-        self.jobs: dict[str, Job] = {}
-        self.job_tenants: dict[str, str] = {}  # Section 11: only its tenant may see a job
-        self._lock = threading.Lock()  # the background thread and requests share self.jobs
+        self.index = index or DocumentIndex.from_settings(settings)  # Section 17
+        self.jobs = jobs or MemoryJobStore()
+        self.queue = queue or InlineQueue(
+            Ingestor(vector_store, settings, self.jobs, self.index, llm, cache))
 
     def check(self, filename: str | None, size: int) -> str:
         """Validate one upload; return the safe file name to store it under."""
@@ -432,28 +437,43 @@ class DocumentService:
         path.write_bytes(content)  # same name again = replace (and re-ingest) the file
         return path
 
-    def create_job(self, names: list[str], user: User | None = None) -> Job:
-        job = Job(id=uuid.uuid4().hex, status="queued",
-                  files=[FileResult(name=name) for name in names])
-        with self._lock:
-            self.jobs[job.id] = job
-            self.job_tenants[job.id] = self.tenant(user)
-        return job
+    def create_job(self, names: list[str], user: User | None = None,
+                   kind: str = "ingest") -> Job:
+        return self.jobs.create(uuid.uuid4().hex, names, self.tenant(user), kind)
 
-    def run_job(self, job_id: str, paths: list[Path], group: str = "everyone") -> None:
-        """Ingest each file. Runs after the response is sent (a FastAPI background task)."""
-        job, tenant = self.jobs[job_id], self.job_tenants[job_id]
-        job.status = "running"
-        for result, path in zip(job.files, paths, strict=True):
-            try:
-                result.chunks = ingest(path, self.vector_store, self.settings, self.llm,
-                                       tenant=tenant, group=group)
-                job.chunks += result.chunks
-            except Exception:  # one bad file must not stop the others
-                log.exception("ingesting %s failed (job %s)", path.name, job_id)
-                result.error = "Could not read or store this file."
-        job.status = "failed" if all(f.error for f in job.files) else "done"
+    def enqueue(self, job: Job, paths: list[Path], group: str = "everyone",
+                user: User | None = None, force: bool = False, background=None) -> None:
+        """Section 17: to the queue. inline: runs after the response (background)."""
+        self.queue.submit(job.id, paths, self.tenant(user), group, force, background)
+
+    def delete_document(self, source: str, user: User | None = None) -> int:
+        """Section 17: one file's chunks out of the knowledge base (admins only)."""
+        require_admin(user)
+        tenant = self.tenant(user)
+        if self.index.get(tenant, source) is None and not any(
+                d.source == source for d in self.list_documents(user).documents):
+            raise ApiError(404, "document_not_found", f"No document named {source}.")
+        removed = delete_file(source, self.vector_store, self.index, tenant)
         self.forget_answers()
+        return removed
+
+    def reindex(self, user: User | None = None, everything: bool = False,
+                background=None) -> Job | None:
+        """Section 17: re-ingest the files chunked with other settings than today's
+        (everything: all of them). None: nothing to do."""
+        require_admin(user)
+        tenant = self.tenant(user)
+        records = (self.index.records(tenant) if everything
+                   else self.index.stale(self.settings, tenant))
+        records = [r for r in records if Path(r.path).is_file()]  # the file is still there
+        if not records:
+            return None
+        job = self.create_job([r.source for r in records], user, kind="reindex")
+        # one group per file: submit them one by one (the same job)
+        for n, record in enumerate(records):
+            self.queue.submit_one(job.id, n, Path(record.path), tenant, record.group,
+                                  force=everything, background=background)
+        return job
 
     def forget_answers(self) -> None:
         """Section 15: the documents changed, so any cached answer may be wrong now."""
@@ -461,13 +481,10 @@ class DocumentService:
             self.cache.clear()
 
     def get_job(self, job_id: str, user: User | None = None) -> Job:
-        with self._lock:
-            job = self.jobs.get(job_id)
-            if job is not None and self.job_tenants[job_id] != self.tenant(user):
-                job = None  # another tenant's job: as if it didn't exist
-        if job is None:
+        found = self.jobs.get(job_id)
+        if found is None or found[1] != self.tenant(user):  # another tenant's: not found
             raise ApiError(404, "job_not_found", f"No ingestion job with id {job_id}.")
-        return job
+        return found[0]
 
     def list_documents(self, user: User | None = None) -> DocumentList:
         """The files this user can search (AUTH=off: all of them), with their group."""
@@ -489,9 +506,12 @@ class DocumentService:
         (The uploaded files stay in upload_dir.)"""
         if user is None:
             clear_vector_store(self.vector_store)
+            for record in self.index.records():  # Section 17: the index forgets them too
+                self.index.remove(record.tenant, record.source)
         else:
             require_admin(user)
             delete_chunks(self.vector_store, {"tenant": user.tenant})
+            self.index.remove(user.tenant)
         self.forget_answers()
 
     def image_path(self, name: str, user: User | None = None) -> Path:
@@ -556,12 +576,26 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
                          if settings.output_guard else None,
                          ledger=ledger, prices=price_table(settings.model_prices),
                          daily_budget_usd=settings.user_daily_budget_usd, observer=observer),
-        documents=DocumentService(vector_store, settings, llm, cache),
+        documents=document_service(vector_store, settings, llm, cache),
         users=users,
         ledger=ledger,
         cache=cache,
         observer=observer,
     )
+
+
+def document_service(vector_store: VectorStore, settings: Settings, llm: BaseChatModel,
+                     cache: AnswerCache | None) -> DocumentService:
+    """Section 17: INGEST_QUEUE=inline (this process) or redis (workers)."""
+    if settings.ingest_queue == "inline":
+        return DocumentService(vector_store, settings, llm, cache)
+    try:
+        from app.workers import RedisJobStore, RedisQueue
+    except ImportError:
+        raise RuntimeError("INGEST_QUEUE=redis needs: uv sync --extra workers") from None
+    return DocumentService(vector_store, settings, llm, cache,
+                           jobs=RedisJobStore.from_settings(settings),
+                           queue=RedisQueue.from_settings(settings))
 
 
 def default_options(settings: Settings) -> ChatOptions:
@@ -624,6 +658,9 @@ def server_info(services: Services, version: str) -> ServerInfo:
                         "both": f"LangSmith + OpenTelemetry → {s.otel_exporter}"}[s.tracing],
             "metrics": "GET /metrics (Prometheus)" if s.metrics else "off",
             "feedback": f"👍/👎 · answers kept {s.feedback_keep_days} days",
+            "ingestion": ("in the API process" if s.ingest_queue == "inline"  # Section 17
+                          else f"Redis queue · workers · {s.ingest_retries} retries")
+                         + " · incremental (index)",
         },
         defaults=services.chat.defaults,
         choices={
