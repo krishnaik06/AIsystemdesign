@@ -38,9 +38,10 @@ def make_output_guard_node(guard: OutputGuard):
 
 
 def add_guards(graph: StateGraph, first: str, input_guard: InputGuard | None,
-               output_guard: OutputGuard | None) -> str:
+               output_guard: OutputGuard | None, last: str = END) -> str:
     """Connect START to `first` (through the input guard, if any). Returns the node the
-    answering nodes should go to: "guard_output", or END when there is no output guard."""
+    answering nodes should go to: "guard_output", or `last` when there is no output guard.
+    (`last`: where the output guard goes. Section 15: the cache_store node.)"""
     if input_guard is None:
         graph.add_edge(START, first)
     else:
@@ -51,7 +52,7 @@ def add_guards(graph: StateGraph, first: str, input_guard: InputGuard | None,
             lambda state: END if state.get("route") == "blocked" else first,
             [first, END])
     if output_guard is None:
-        return END
+        return last
     graph.add_node("guard_output", make_output_guard_node(output_guard))
-    graph.add_edge("guard_output", END)
+    graph.add_edge("guard_output", last)
     return "guard_output"

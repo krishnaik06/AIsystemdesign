@@ -12,6 +12,9 @@ fake LLM and an in-memory vector store: they hand in different providers.
 
 Section 11: every method that reads or changes data takes the USER (None = AUTH=off).
 The rules of what a user may see are in app/auth/access.py; the services apply them.
+
+Section 15: every answer is measured (a UsageTracker per request), written to the
+ledger, and refused with 429 once its user has spent USER_DAILY_BUDGET_USD today.
 """
 
 import logging
@@ -48,14 +51,19 @@ from app.api.schemas import (
     SessionList,
     SessionOut,
     SourceOut,
+    StepOut,
     StoredMessageOut,
+    UsageOut,
+    UsageReport,
+    UsageTotals,
     UserOut,
 )
 from app.auth import User, UserStore, access_filter, allowed_routes, require_admin, scoped
+from app.cache import AnswerCache
 from app.config import ROOT, Orchestration, QueryTransform, RetrievalMode, Settings
 from app.generation.prompts import load_prompt, versions
 from app.generation.streaming import stream_graph
-from app.graph.builder import graph_from_store
+from app.graph.builder import get_cache, graph_from_store
 from app.guardrails import OutputGuard
 from app.ingestion.loaders import SUPPORTED
 from app.ingestion.metadata import source_label
@@ -74,6 +82,8 @@ from app.providers.vectorstore import (
 )
 from app.retrieval.filters import python_filter
 from app.retrieval.reranker import available_rerankers
+from app.usage import Price, Usage, UsageLedger, UsageTracker, price_table
+from app.usage.ledger import Totals, today
 
 log = logging.getLogger("documind.api")
 MISSING_KEY = "OPENAI_API_KEY is not set: copy .env.example to .env and add your key."
@@ -88,8 +98,12 @@ class ChatService:
     def __init__(self, graph, make_graph: Callable[[dict], object] | None = None,
                  defaults: ChatOptions | None = None, memory: ConversationMemory | None = None,
                  database_tenant: str = "northwind",
-                 preview: Callable[[str], str] | None = None):
+                 preview: Callable[[str], str] | None = None,
+                 ledger: UsageLedger | None = None, prices: dict[str, Price] | None = None,
+                 daily_budget_usd: float = 0.0):
         self.graph = graph  # built once at startup, shared by every request
+        # Section 15: the cost of every answer, per user, and the daily limit
+        self.ledger, self.prices, self.daily_budget_usd = ledger, prices, daily_budget_usd
         self.preview = preview  # Section 14: the output guard, on the streamed preview
         self.database_tenant = database_tenant  # Section 11: whose SQL_DATABASE it is
         # Section 8: stored conversations. (Default: kept in RAM, never summarized.)
@@ -151,7 +165,7 @@ class ChatService:
         return state
 
     @staticmethod
-    def to_response(result: dict) -> ChatResponse:
+    def to_response(result: dict, usage: Usage | None = None) -> ChatResponse:
         """The graph's final state → the public ChatResponse (only what clients need)."""
         sources = []
         for number, doc in enumerate(result.get("documents") or [], start=1):
@@ -177,6 +191,9 @@ class ChatService:
             sql=result.get("sql") or None,
             warnings=result.get("warnings") or [],
             blocked=(result.get("guard") or {}).get("blocked"),
+            cached=(result.get("cache") or {}).get("hit"),  # Section 15
+            model=result.get("model"),
+            usage=usage_out(usage) if usage is not None else None,
         )
 
     def remember(self, request: ChatRequest, response: ChatResponse) -> ChatResponse:
@@ -195,10 +212,32 @@ class ChatService:
             except Exception:
                 log.exception("summarizing session %s failed", request.session_id[:8])
 
+    # ---- Section 15: the budget and the ledger ----
+    def check_budget(self, user: User | None) -> None:
+        """429 once this user has spent today's budget. Checked BEFORE any model call."""
+        if self.ledger is None or self.daily_budget_usd <= 0:
+            return
+        if self.ledger.over_budget(owner_id(user), self.daily_budget_usd):
+            raise ApiError(429, "budget_exceeded",
+                           f"You have used today's budget (${self.daily_budget_usd:.2f}). "
+                           "It resets at midnight UTC.")
+
+    def measured(self, result: dict, tracker: UsageTracker, user: User | None) -> ChatResponse:
+        """The response, with what it cost. The cost is written to the ledger."""
+        usage = tracker.summary(self.prices)
+        response = self.to_response(result, usage)
+        if self.ledger is not None:
+            self.ledger.record(usage, user_id=owner_id(user), tenant=user.tenant if user else "",
+                               route=response.route, cache=response.cached or "")
+        return response
+
     def answer(self, request: ChatRequest, user: User | None = None) -> ChatResponse:
         graph = self.graph_for(request)
-        result = graph.invoke(self.initial_state(request, user))
-        return self.remember(request, self.to_response(result))
+        state = self.initial_state(request, user)
+        self.check_budget(user)
+        tracker = UsageTracker()  # Section 15: one per request
+        result = graph.invoke(state, config={"callbacks": [tracker]})
+        return self.remember(request, self.measured(result, tracker, user))
 
     def stream(self, request: ChatRequest,
                user: User | None = None) -> Iterator[tuple[str, dict]]:
@@ -206,12 +245,14 @@ class ChatService:
         # Not a generator itself: a bad option or an unknown session raises HERE, while
         # the route can still answer with a 4xx status. Inside the stream it could only be
         # an error event.
-        return self._events(self.graph_for(request), request,
-                            self.initial_state(request, user))
+        graph, state = self.graph_for(request), self.initial_state(request, user)
+        self.check_budget(user)  # over budget: a 429 status, not an error event
+        return self._events(graph, request, state, user)
 
-    def _events(self, graph, request: ChatRequest, state: dict) -> Iterator[tuple[str, dict]]:
-        shown = ""
-        for event in stream_graph(graph, state, self.preview):
+    def _events(self, graph, request: ChatRequest, state: dict,
+                user: User | None = None) -> Iterator[tuple[str, dict]]:
+        shown, tracker = "", UsageTracker()
+        for event in stream_graph(graph, state, self.preview, {"callbacks": [tracker]}):
             if event.kind == "step":
                 step = {"node": event.node}
                 if event.node == "route":  # which way it went: the UI says what comes next
@@ -224,8 +265,37 @@ class ChatService:
                 shown = event.data
             elif event.kind == "done":
                 # Saved only once the answer is complete: a failed turn isn't remembered
-                response = self.remember(request, self.to_response(event.data))
+                response = self.remember(request, self.measured(event.data, tracker, user))
                 yield "done", response.model_dump()
+
+
+def usage_out(usage: Usage) -> UsageOut:
+    return UsageOut(latency_ms=round(usage.latency_ms, 1), model_calls=usage.calls,
+                    input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+                    cached_tokens=usage.cached_tokens, cost_usd=round(usage.cost_usd, 6),
+                    models={m: round(c, 6) for m, c in usage.models.items()},
+                    steps=[StepOut(node=s.node, ms=round(s.ms, 1)) for s in usage.steps])
+
+
+def totals_out(totals: Totals) -> UsageTotals:
+    return UsageTotals(requests=totals.requests, cached=totals.cached,
+                       input_tokens=totals.input_tokens, output_tokens=totals.output_tokens,
+                       cost_usd=round(totals.cost_usd, 6),
+                       avg_latency_ms=round(totals.avg_latency_ms, 1))
+
+
+def usage_report(ledger: UsageLedger, user: User | None, since: str,
+                 budget_usd: float = 0.0) -> UsageReport:
+    """GET /usage: your own spending. An admin (or AUTH=off) also sees every user's."""
+    me = owner_id(user)
+    report = UsageReport(since=since, today=totals_out(ledger.totals(me, since=today())),
+                         total=totals_out(ledger.totals(me, since=since)),
+                         daily_budget_usd=budget_usd or None)
+    if user is None or user.role == "admin":
+        tenant = user.tenant if user else None  # an admin sees only their own tenant
+        report.users = {uid or "local": totals_out(t)
+                        for uid, t in ledger.by_user(since, tenant).items()}
+    return report
 
 
 # ---------------------------------------------------------------
@@ -297,8 +367,9 @@ class DocumentService:
     """Accept uploads, ingest them in the background, and report progress."""
 
     def __init__(self, vector_store: VectorStore, settings: Settings,
-                 llm: BaseChatModel | None = None):
+                 llm: BaseChatModel | None = None, cache: AnswerCache | None = None):
         self.vector_store, self.settings, self.llm = vector_store, settings, llm
+        self.cache = cache  # Section 15: new or deleted documents → forget cached answers
         self.upload_dir = ROOT / settings.upload_dir
         self.max_bytes = settings.max_upload_mb * 1024 * 1024
         # Jobs live in memory: lost on restart, and not shared between several server
@@ -362,6 +433,12 @@ class DocumentService:
                 log.exception("ingesting %s failed (job %s)", path.name, job_id)
                 result.error = "Could not read or store this file."
         job.status = "failed" if all(f.error for f in job.files) else "done"
+        self.forget_answers()
+
+    def forget_answers(self) -> None:
+        """Section 15: the documents changed, so any cached answer may be wrong now."""
+        if self.cache is not None:
+            self.cache.clear()
 
     def get_job(self, job_id: str, user: User | None = None) -> Job:
         with self._lock:
@@ -392,9 +469,10 @@ class DocumentService:
         (The uploaded files stay in upload_dir.)"""
         if user is None:
             clear_vector_store(self.vector_store)
-            return
-        require_admin(user)
-        delete_chunks(self.vector_store, {"tenant": user.tenant})
+        else:
+            require_admin(user)
+            delete_chunks(self.vector_store, {"tenant": user.tenant})
+        self.forget_answers()
 
     def image_path(self, name: str, user: User | None = None) -> Path:
         """Section 10: a picture taken from a document at ingestion (IMAGE_DIR).
@@ -415,6 +493,8 @@ class Services:
     chat: ChatService
     documents: DocumentService
     users: UserStore | None = None  # Section 11: AUTH=on only
+    ledger: UsageLedger | None = None  # Section 15: what every request cost
+    cache: AnswerCache | None = None  # Section 15: CACHE=exact or semantic
 
     @property
     def sessions(self) -> SessionService:
@@ -433,23 +513,30 @@ def build_services(settings: Settings, llm: BaseChatModel | None = None,
     if vector_store is None:
         vector_store = get_vector_store(settings, get_embeddings(settings))
     memory = memory or ConversationMemory.from_settings(settings, llm)  # SESSION_STORE
+    cache = get_cache(settings, vector_store)  # Section 15: one, shared by every graph
+    ledger = UsageLedger.from_settings(settings)
 
     def make_graph(overrides: dict):
         """The same store and LLM, other retrieval settings (a request's ChatOptions)."""
-        return graph_from_store(vector_store, llm, settings.model_copy(update=overrides))
+        return graph_from_store(vector_store, llm, settings.model_copy(update=overrides),
+                                cache=cache)
 
     if users is None and settings.auth == "on":
         users = UserStore.from_settings(settings)  # USERS_DB
 
     return Services(
         settings=settings,
-        chat=ChatService(graph_from_store(vector_store, llm, settings), make_graph,
+        chat=ChatService(graph_from_store(vector_store, llm, settings, cache=cache), make_graph,
                          defaults=default_options(settings), memory=memory,
                          database_tenant=settings.default_tenant,
                          preview=OutputGuard.from_settings(settings).preview
-                         if settings.output_guard else None),
-        documents=DocumentService(vector_store, settings, llm),
+                         if settings.output_guard else None,
+                         ledger=ledger, prices=price_table(settings.model_prices),
+                         daily_budget_usd=settings.user_daily_budget_usd),
+        documents=DocumentService(vector_store, settings, llm, cache),
         users=users,
+        ledger=ledger,
+        cache=cache,
     )
 
 
@@ -497,6 +584,15 @@ def server_info(services: Services, version: str) -> ServerInfo:
                            + (f"on · grounding {s.grounding_check}" if s.output_guard
                               else "off")
                            + (" · NeMo output check" if s.nemo_output_check else "")),  # 14b
+            "cache": s.cache + (f" · threshold {s.semantic_cache_threshold:g}"  # Section 15
+                                if s.cache == "semantic" else "")
+                     + (f" · {s.cache_ttl_hours:g} h" if s.cache != "off" else ""),
+            "model_routing": (f"rules · hard questions → {s.strong_model}"
+                              if s.model_routing == "rules" else "off"),
+            "token_budget": f"passages {s.context_token_budget or 'all'} · answer "
+                            f"{s.max_answer_tokens or 'no limit'}",
+            "daily_budget": f"${s.user_daily_budget_usd:.2f} per user"
+                            if s.user_daily_budget_usd else "none",
         },
         defaults=services.chat.defaults,
         choices={

@@ -1,9 +1,14 @@
+import hashlib
+import json
+
 from langchain_core.language_models import BaseChatModel
 from langchain_core.retrievers import BaseRetriever
 from langgraph.graph import StateGraph
 
+from app.cache import AnswerCache
 from app.config import Settings
 from app.graph.agent import build_agent_graph
+from app.graph.cache import add_cache
 from app.graph.guards import add_guards
 from app.graph.nodes import (
     make_chat_node,
@@ -49,6 +54,10 @@ def build_graph(
     database: SqlDatabase | None = None,
     input_guard: InputGuard | None = None,
     output_guard: OutputGuard | None = None,
+    cache: AnswerCache | None = None,
+    cache_namespace: str = "",
+    strong_llm: BaseChatModel | None = None,
+    context_budget: int = 0,
 ):
     """Wire the nodes into a graph. Section 9's workflow, with everything switched on:
 
@@ -64,6 +73,9 @@ def build_graph(
     fallback; no database → no database route; grade=False → rerank → generate
     (Section 8's graph exactly). The router's choice of a route that is off becomes
     "documents" (make_route_node).
+
+    Section 15: with a cache, START → guard_input → cache_lookup (a hit ends there) and
+    guard_output → cache_store → END. The generate node may pick the strong model.
     """
     graph = StateGraph(ChatState)
     # route name → the node it starts at
@@ -73,7 +85,9 @@ def build_graph(
     graph.add_node("transform", make_transform_node(llm, query_transform))
     graph.add_node("retrieve", make_retrieve_node(retriever))
     graph.add_node("rerank", make_rerank_node(reranker, top_k, parents))
-    graph.add_node("generate", make_generate_node(llm, prompt_version, min_relevance))
+    graph.add_node("generate", make_generate_node(llm, prompt_version, min_relevance,
+                                                  strong_llm=strong_llm,
+                                                  context_budget=context_budget))
     if web is not None:
         graph.add_node("web_search", make_web_node(web, llm, web_results))
         graph.add_edge("web_search", "generate")
@@ -84,8 +98,10 @@ def build_graph(
         routes["database"] = "database"
     graph.add_node("route", make_route_node(llm, set(routes)))
 
+    # Section 15: the cache sits between the guards and the rest (a hit skips it all).
+    first, last = add_cache(graph, "route", cache, cache_namespace)
     # Section 14: START → guard_input → route, and the answer → guard_output → END.
-    end = add_guards(graph, "route", input_guard, output_guard)
+    end = add_guards(graph, first, input_guard, output_guard, last)
     # A conditional edge: the function returns the name of the next node.
     graph.add_conditional_edges("route", lambda state: routes[state["route"]],
                                 list(routes.values()))
@@ -107,8 +123,42 @@ def build_graph(
     return graph.compile()
 
 
-def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
-    """Build the full pipeline around an existing vector store: the workflow or the agent."""
+# The settings that change an answer: two graphs share cached answers only if all match.
+ANSWER_SETTINGS = ("llm_model", "embedding_model", "retrieval_mode", "top_k", "fetch_k",
+                   "reranker", "query_transform", "parent_context", "rag_prompt_version",
+                   "min_relevance", "orchestration", "grade_documents", "model_routing",
+                   "strong_model", "context_token_budget", "max_answer_tokens", "redact",
+                   "grounding_check", "output_guard", "nemo_output_check", "default_tenant")
+
+
+def cache_namespace(settings: Settings) -> str:
+    values = {name: getattr(settings, name) for name in ANSWER_SETTINGS}
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def get_cache(settings: Settings, vector_store=None) -> AnswerCache | None:
+    """CACHE → the answer cache (semantic: with the vector store's embedding model)."""
+    if settings.cache == "off":
+        return None
+    embeddings = None
+    if settings.cache == "semantic":
+        embeddings = getattr(vector_store, "embeddings", None) or get_embeddings(settings)
+    return AnswerCache.from_settings(settings, embeddings)
+
+
+def performance(settings: Settings, cache: AnswerCache | None) -> dict:
+    """Section 15: the cache, model routing and the token budget, as build_graph() takes them."""
+    strong = (get_llm(settings, settings.strong_model)
+              if settings.model_routing == "rules" else None)
+    return {"cache": cache, "cache_namespace": cache_namespace(settings), "strong_llm": strong,
+            "context_budget": settings.context_token_budget}
+
+
+def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings,
+                     cache: AnswerCache | None = None):
+    """Build the full pipeline around an existing vector store: the workflow or the agent.
+    `cache`: one shared by several graphs (the API's per-request options); None = from
+    the settings."""
     retriever = make_retriever(vector_store, settings)
     parents = ParentExpander(Corpus(vector_store)) if settings.parent_context else None
     reranker = get_reranker(settings, llm)
@@ -117,6 +167,9 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
     # Only the LLM reranker's 0-10 scores have a meaning we can set a bar on.
     min_relevance = settings.min_relevance if settings.reranker == "llm" else None
     guards = make_guards(settings, llm)  # Section 14
+    if cache is None:
+        cache = get_cache(settings, vector_store)
+    perf = performance(settings, cache)  # Section 15
 
     if settings.orchestration == "agent":
         def tools(filters):
@@ -125,7 +178,7 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
                               database=database, filters=filters)
 
         return build_agent_graph(llm, tools, max_steps=settings.agent_max_steps,
-                                 prompt_version=settings.rag_prompt_version, **guards)
+                                 prompt_version=settings.rag_prompt_version, **guards, **perf)
 
     return build_graph(
         llm,
@@ -142,6 +195,7 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
         web_results=settings.web_results,
         database=database,
         **guards,
+        **perf,
     )
 
 

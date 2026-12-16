@@ -56,14 +56,22 @@ DocuMind command line.
     uv run python -m app.cli ask "What are the salary bands?" --as northwind:alice  # hr
     uv run python -m app.cli ask "What are the salary bands?" --as northwind:bob    # not hr
     uv run python -m app.cli ask "How many days of annual leave?" --as bramblewood:carol
+
+    Section 15: every answer prints its time, tokens and cost; --trace shows each step's.
+    uv run python -m app.cli ask "How many days of annual leave?" --trace --cache exact
+    uv run python -m app.cli ask "How many days of annual leave?" --cache exact   # a hit
+    uv run python -m app.cli ask "Compare the leave and the sick-leave rules" --routing
+    uv run python -m app.cli usage                   # tokens and cost per user (the ledger)
 """
 
 import argparse
 import sqlite3
 import sys
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 
 from app.auth import User, UserStore, allowed_routes, issue_token, scoped
+from app.cache import AnswerCache
 from app.config import ROOT, get_settings
 from app.generation.prompts import PROMPT_DIR, load_prompt, versions
 from app.generation.streaming import stream_graph
@@ -77,6 +85,7 @@ from app.providers.embeddings import get_embeddings
 from app.providers.llm import get_llm
 from app.providers.vectorstore import clear_vector_store, get_vector_store, stored_metadatas
 from app.tools.database import SqlDatabase, UnsafeQuery
+from app.usage import Usage, UsageLedger, UsageTracker, price_table
 
 CONTENT_TYPES = ["text", "table", "image"]  # Section 10
 
@@ -105,6 +114,7 @@ def cmd_ingest(path: str, tenant: str | None = None, group: str = "everyone") ->
         print("🖼️  Describing images with a vision model: one call per image (Section 10)")
     tenant = tenant or settings.default_tenant
     count = ingest(path, vector_store, settings, tenant=tenant, group=group)
+    forget_cached_answers(settings)
     print(f"✅ Stored {count} chunks from {path} for {tenant} · group {group}"
           f" (strategy: {settings.chunk_strategy}"
           f", context: {settings.contextual_chunks}, PDFs: {settings.pdf_parser}"
@@ -153,6 +163,9 @@ def print_step(node: str, update: dict) -> None:
         for action in update.get("actions", []):  # Section 9: one line per action
             action = action.removeprefix(f"{node} → ")  # "grade → 1 of 4" → "1 of 4"
             print(f"  {node:10} → {action}")
+    elif node in ("cache_lookup", "cache_store"):  # Section 15
+        for action in update.get("actions", []):
+            print(f"  {'cache':10} → {action.removeprefix('cache → ')}")
     elif node in ("guard_input", "guard_output"):  # Section 14
         actions = update.get("actions") or (
             [f"guard → allowed ({update['guard']['by']})"] if update.get("guard") else [])
@@ -161,14 +174,19 @@ def print_step(node: str, update: dict) -> None:
     elif node == "generate":
         citations = update.get("citations", [])
         verified = sum(c["verified"] is True for c in citations)
+        for action in update.get("actions", []):  # Section 15: budget, model routing
+            if action.startswith(("budget →", "model →")):  # (the final state has them all)
+                print(f"  {'generate':10} → {action}")
         print(f"  generate   → answerable: {update.get('answerable')}, "
               f"{len(citations)} citations ({verified} quotes verified)")
 
 
 def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
-            routes=None, preview=None) -> str:
+            routes=None, preview=None, *, user_id: str = "", settings=None) -> str:
     """Send one message through the graph, print the reply, and return it."""
-    graph = graph or create_graph(get_settings())
+    settings = settings or get_settings()
+    graph = graph or create_graph(settings)
+    tracker = UsageTracker()  # Section 15: where the time and the money went
     state = {"question": question, "history": history or []}
     if filters:
         state["filters"] = filters  # search only chunks with this metadata
@@ -177,7 +195,8 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
     if trace:
         print("\n🔍 Trace")
     shown = ""  # the part of the reply already printed
-    for event in stream_graph(graph, state, preview):  # steps and tokens, as they happen
+    for event in stream_graph(graph, state, preview,  # steps and tokens, as they happen
+                              {"callbacks": [tracker]}):
         if event.kind == "step" and trace and event.node != "generate":
             print_step(event.node, event.data)
         elif event.kind == "text" and event.data.startswith(shown):
@@ -201,7 +220,24 @@ def cmd_ask(question: str, graph=None, history=None, filters=None, trace=False,
     if result.get("documents"):  # chat and general answers have no sources
         title = "Sources" if result.get("answerable", True) else "Searched (no answer found)"
         print(f"\n📚 {title}:\n{format_sources(result['documents'])}")
+    print_usage(tracker.summary(price_table(settings.model_prices)), result, trace,
+                user_id, settings)
     return result["answer"]
+
+
+def print_usage(usage: Usage, result: dict, trace: bool, user_id: str, settings) -> None:
+    """Section 15: one line per answer; --trace adds each step's time. Written to the
+    ledger (`usage` shows it)."""
+    hit = (result.get("cache") or {}).get("hit")
+    print(f"\n{usage.line()}" + (f" · cache hit ({hit})" if hit else "")
+          + (f" · {result['model']}" if result.get("model") else ""))
+    if trace and usage.steps:
+        total = sum(usage.node_ms().values()) or 1
+        for node, ms in sorted(usage.node_ms().items(), key=lambda kv: -kv[1]):
+            print(f"   {node:13} {ms:8.0f} ms  {'█' * max(1, round(20 * ms / total))}")
+    UsageLedger.from_settings(settings).record(
+        usage, user_id=user_id, tenant=user_id.partition(":")[0] if user_id else "",
+        route=result.get("route", ""), cache=hit or "")
 
 
 def print_memory(memory: ConversationMemory, session: Session, history) -> None:
@@ -240,7 +276,8 @@ def cmd_chat(filters=None, settings=None, trace=False, session_id=None,
             if trace:
                 print("\n🧠 Memory")
                 print_memory(memory, session, history)
-            answer = cmd_ask(question, graph, history, filters, trace, routes, preview)
+            answer = cmd_ask(question, graph, history, filters, trace, routes, preview,
+                             user_id=user.id if user else "", settings=settings)
             memory.remember(session.id, question, answer)
             if memory.compact(session.id) and trace:  # long? fold the oldest into a summary
                 print("\n🧠 Summarized the older messages (the next prompt gets the summary)")
@@ -304,9 +341,37 @@ def cmd_stats() -> None:
         print(f"  {count:4}  {tenant:12} {group:10} {source}")
 
 
+def forget_cached_answers(settings) -> None:
+    """Section 15: the documents changed: a cached answer may be wrong now."""
+    if settings.cache != "off":
+        forgotten = AnswerCache(settings.cache_db).clear()
+        if forgotten:
+            print(f"🧹 Forgot {forgotten} cached answers (the documents changed)")
+
+
+def cmd_usage(days: int = 30) -> None:
+    """Section 15: what each user spent, from the ledger (USAGE_DB)."""
+    settings = get_settings()
+    ledger = UsageLedger.from_settings(settings)
+    since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d")
+    print(f"Usage since {since} (UTC) · ledger {settings.usage_db}\n")
+    print(f"  {'user':24} {'requests':>8} {'cached':>7} {'tokens':>10} {'cost':>10} "
+          f"{'avg time':>9}")
+    for user_id, t in ledger.by_user(since).items():
+        print(f"  {user_id or 'local':24} {t.requests:8} {t.cached:7} "
+              f"{t.input_tokens + t.output_tokens:10,} ${t.cost_usd:9.4f} "
+              f"{t.avg_latency_ms / 1000:8.2f}s")
+    total = ledger.totals(None, since)
+    print(f"\n  {'all':24} {total.requests:8} {total.cached:7} "
+          f"{total.input_tokens + total.output_tokens:10,} ${total.cost_usd:9.4f}")
+    if settings.user_daily_budget_usd:
+        print(f"\nDaily budget: ${settings.user_daily_budget_usd:.2f} per user (API: 429 past it)")
+
+
 def cmd_reset() -> None:
     settings = get_settings()
     clear_vector_store(get_vector_store(settings, get_embeddings(settings)))
+    forget_cached_answers(settings)
     print(f"🗑️  {settings.vector_store} collection '{settings.collection_name}' emptied")
 
 
@@ -441,6 +506,10 @@ def add_retrieval_flags(parser) -> None:
     # Section 9
     parser.add_argument("--agent", action="store_true", help="ORCHESTRATION=agent (ReAct)")
     parser.add_argument("--no-grade", action="store_true", help="GRADE_DOCUMENTS=false")
+    # Section 15
+    parser.add_argument("--cache", choices=["off", "exact", "semantic"], help="CACHE")
+    parser.add_argument("--routing", action="store_true", help="MODEL_ROUTING=rules")
+    parser.add_argument("--budget", type=int, metavar="TOKENS", help="CONTEXT_TOKEN_BUDGET")
 
 
 def settings_from(args):
@@ -452,6 +521,8 @@ def settings_from(args):
         ("rag_prompt_version", args.prompt),
         ("orchestration", "agent" if args.agent else None),
         ("grade_documents", False if args.no_grade else None),
+        ("cache", args.cache), ("model_routing", "rules" if args.routing else None),
+        ("context_token_budget", args.budget),
     ] if value is not None}
     return get_settings().model_copy(update=overrides)
 
@@ -493,6 +564,8 @@ def main() -> None:
     users_parser.add_argument("--tenant", help="add: the tenant · list: only this tenant")
     users_parser.add_argument("--role", choices=["admin", "member"], default="member")
     users_parser.add_argument("--groups", nargs="+", help="add: e.g. hr finance")
+    usage_parser = commands.add_parser("usage", help="tokens and cost per user (Section 15)")
+    usage_parser.add_argument("--days", type=int, default=30, help="how far back (default 30)")
     commands.add_parser("stats", help="what's in the vector store")
     commands.add_parser("reset", help="delete everything in the vector store")
     prompts_parser = commands.add_parser("prompts", help="list the prompt files, or show one")
@@ -516,7 +589,8 @@ def main() -> None:
         cmd_ask(args.question, graph, filters=scoped(filters_from(args), user),
                 trace=args.trace, routes=allowed_routes(user, settings.default_tenant),
                 preview=OutputGuard.from_settings(settings).preview
-                if settings.output_guard else None)
+                if settings.output_guard else None,
+                user_id=user.id if user else "", settings=settings)
     elif args.command == "chat":
         settings = settings_from(args)
         user = acting_user(args, settings)
@@ -527,6 +601,8 @@ def main() -> None:
         cmd_sessions(args.id)
     elif args.command == "db":
         cmd_db(args.sql, args.rebuild)
+    elif args.command == "usage":
+        cmd_usage(args.days)
     elif args.command == "stats":
         cmd_stats()
     elif args.command == "reset":

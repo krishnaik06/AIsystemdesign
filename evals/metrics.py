@@ -126,6 +126,9 @@ def summarize(rows: list[dict]) -> dict:
         "correctness": average("correctness"),
         "latency_p50": round(percentile(seconds, 50), 2) if seconds else None,
         "latency_p95": round(percentile(seconds, 95), 2) if seconds else None,
+        # Section 15: what a question costs (the full mode only)
+        "cost_per_question": round(average("cost_usd"), 6) if average("cost_usd") else None,
+        "tokens_per_question": round(average("tokens")) if average("tokens") else None,
         "questions": len(rows),
         "errors": sum(1 for row in rows if row.get("error")),
     }

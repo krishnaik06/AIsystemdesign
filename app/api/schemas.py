@@ -123,6 +123,25 @@ class SourceOut(BaseModel):
                                    "flagged this passage (instructions aimed at an AI)")
 
 
+class StepOut(BaseModel):
+    node: str
+    ms: float
+
+
+class UsageOut(BaseModel):
+    """Section 15: what this answer cost, and where the time went."""
+
+    latency_ms: float = Field(description="The whole graph, start to end")
+    model_calls: int
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int = Field(0, description="Input tokens billed at OpenAI's cached price")
+    cost_usd: float = Field(description="From the price table (app/usage/prices.py); the "
+                                        "embedding of the question is not counted")
+    models: dict[str, float] = Field({}, description="Cost per model")
+    steps: list[StepOut] = Field([], description="Each node's time, in the order they ended")
+
+
 class ChatResponse(BaseModel):
     answer: str
     route: Literal["chat", "documents", "database", "web", "agent", "blocked"] = Field(
@@ -143,6 +162,34 @@ class ChatResponse(BaseModel):
                                 "grounding problems (numbers not in the passages...)")
     blocked: Literal["injection", "harmful", "private_data", "policy"] | None = Field(
         None, description="Why the input guard refused the message (route = blocked)")
+    # Section 15: performance and cost
+    cached: Literal["exact", "semantic"] | None = Field(
+        None, description="Answered from the cache: the same question (exact) or one with "
+                          "the same meaning (semantic)")
+    model: str | None = Field(None, description="The model that wrote the answer "
+                                                "(MODEL_ROUTING may pick the strong one)")
+    usage: UsageOut | None = None
+
+
+class UsageTotals(BaseModel):
+    requests: int
+    cached: int = Field(description="Of which answered from the cache")
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    avg_latency_ms: float
+
+
+class UsageReport(BaseModel):
+    """GET /usage (Section 15): what a user spent, today and since a date."""
+
+    since: str = Field(description="UTC date the totals start from")
+    today: UsageTotals = Field(description="This user, today (UTC)")
+    total: UsageTotals = Field(description="This user, since `since`")
+    daily_budget_usd: float | None = Field(
+        None, description="USER_DAILY_BUDGET_USD: past it, /chat answers 429 until tomorrow")
+    users: dict[str, UsageTotals] | None = Field(
+        None, description="Admins only: every user of the tenant, biggest spender first")
 
 
 # ---------------------------------------------------------------

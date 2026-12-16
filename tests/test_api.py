@@ -113,10 +113,13 @@ def test_chat_returns_the_answer_with_checked_citations_and_sources(api_settings
 def test_small_talk_has_no_sources(api_settings):
     with make_client(api_settings, ["chat", "Hello! How can I help?"]) as client:
         body = client.post("/chat", json={"message": "hi"}).json()
+    usage = body.pop("usage")  # Section 15: measured (tests/test_performance.py checks it)
+    assert usage["model_calls"] == 2 and usage["latency_ms"] > 0
     assert body == {"answer": "Hello! How can I help?", "route": "chat", "answerable": True,
                     "citations": [], "sources": [], "queries": [], "session_id": None,
                     "actions": ["route → chat"], "sql": None,  # Section 9: what happened
-                    "warnings": [], "blocked": None}  # Section 14: nothing for the guards
+                    "warnings": [], "blocked": None,  # Section 14: nothing for the guards
+                    "cached": None, "model": None}  # Section 15: no cache, no routing
 
 
 def test_history_and_filters_reach_the_graph():
@@ -311,7 +314,7 @@ def test_the_module_app_has_every_endpoint():
     assert set(module_app.openapi()["paths"]) == {
         "/health", "/health/ready", "/chat", "/chat/stream", "/documents", "/jobs/{job_id}",
         "/info", "/sessions", "/sessions/{session_id}", "/images/{name}",
-        "/auth/token", "/me"}
+        "/auth/token", "/me", "/usage"}
 
 
 def test_docs_example_body_has_no_filters(api_settings):
@@ -436,11 +439,11 @@ class SpyGraph:
         self.get_graph = build_graph(FakeListChatModel(responses=["x"]),
                                      leave_retriever()).get_graph
 
-    def invoke(self, state):
+    def invoke(self, state, config=None):  # config: Section 15's usage tracker
         self.states.append(state)
         return {"answer": f"Answer {len(self.states)}", "route": "chat", "documents": []}
 
-    def stream(self, state, **kwargs):  # what stream_graph calls: (mode, data) pairs
+    def stream(self, state, config=None, **kwargs):  # what stream_graph calls: (mode, data)
         yield "updates", {"chat": self.invoke(state)}
 
 

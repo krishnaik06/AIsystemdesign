@@ -40,3 +40,7 @@ class ChatState(TypedDict, total=False):
     # ---- Section 14: guardrails ----
     guard: dict  # "guard_input": {"blocked": None or "injection"..., "reason", "by"}
     warnings: list[str]  # "guard_output": what it took out, and grounding problems
+
+    # ---- Section 15: performance ----
+    cache: dict  # "cache_lookup": {"hit": None, "exact" or "semantic", "question", "similarity"}
+    model: str  # "generate": the model that wrote the answer (model routing)

@@ -47,16 +47,19 @@ def partial_answer(raw: str) -> str:
     return answer if isinstance(answer, str) else ""  # "" until "answer" starts arriving
 
 
-def stream_graph(graph, state: dict,
-                 preview: Callable[[str], str] | None = None) -> Iterator[Event]:
+def stream_graph(graph, state: dict, preview: Callable[[str], str] | None = None,
+                 config: dict | None = None) -> Iterator[Event]:
     """Run the graph once, yielding steps and the growing reply, then the final state.
 
     Section 14: tokens reach the screen BEFORE the output guard sees the whole answer, and
     a streamed token can't be taken back. `preview` (the output guard's clean()) runs on the
     text so far, so a secret is redacted in the preview too. The final answer, from
-    guard_output, is the one that counts: clients show it in place of the preview."""
+    guard_output, is the one that counts: clients show it in place of the preview.
+
+    Section 15: `config` goes to the graph: {"callbacks": [UsageTracker()]} measures it."""
     result, raw, shown = dict(state), {}, ""
-    for mode, payload in graph.stream(state, stream_mode=["updates", "messages", "values"]):
+    for mode, payload in graph.stream(state, config,
+                                  stream_mode=["updates", "messages", "values"]):
         if mode == "values":
             result = payload  # LangGraph merged every update (reducers included) for us
         elif mode == "updates":

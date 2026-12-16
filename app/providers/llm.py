@@ -10,4 +10,6 @@ def get_llm(settings: Settings, model: str | None = None) -> ChatOpenAI:
         temperature=settings.temperature,
         api_key=settings.openai_api_key,
         max_retries=2,  # retry short network hiccups automatically
+        # Section 15: the longest answer it may write (output tokens cost 4× input ones)
+        max_tokens=settings.max_answer_tokens or None,
     )

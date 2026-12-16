@@ -41,7 +41,8 @@ CANDIDATES = 20  # free mode: how many BM25 results count as "candidates"
 SNAPSHOT = ["llm_model", "embedding_model", "chunk_strategy", "chunk_size", "chunk_overlap",
             "pdf_parser", "image_descriptions", "contextual_chunks", "retrieval_mode",
             "top_k", "query_transform", "reranker", "parent_context", "rag_prompt_version",
-            "orchestration", "grade_documents", "judge_model"]
+            "orchestration", "grade_documents", "judge_model",
+            "model_routing", "strong_model", "context_token_budget", "max_answer_tokens"]  # 15
 RETRIEVAL = ("id", "kind", "hit", "recall", "rr", "candidate_recall")
 
 
@@ -72,14 +73,18 @@ def run_free(examples: list[Example], settings: Settings) -> list[dict]:
     return rows
 
 
-def ask(graph, question: str) -> tuple[dict, list]:
+def ask(graph, question: str, prices=None) -> tuple[dict, list]:
     """One question through the graph. Returns (result, the passages it answered from).
 
     stream_mode=["updates", "values"] gives both what each node returned (we keep what
-    "retrieve" found: the candidates, BEFORE the reranker) and the final state."""
-    start = time.perf_counter()
+    "retrieve" found: the candidates, BEFORE the reranker) and the final state.
+    Section 15: a UsageTracker measures each step's time, the tokens and the cost."""
+    from app.usage import UsageTracker
+
+    start, tracker = time.perf_counter(), UsageTracker()
     candidates, state = None, {}
     for mode, chunk in graph.stream({"question": question, "history": []},
+                                    {"callbacks": [tracker]},
                                     stream_mode=["updates", "values"]):
         if mode == "updates" and candidates is None and "retrieve" in chunk:
             candidates = (chunk["retrieve"] or {}).get("documents", [])
@@ -97,6 +102,11 @@ def ask(graph, question: str) -> tuple[dict, list]:
         "sql": state.get("sql"),
         "seconds": round(time.perf_counter() - start, 2),
     }
+    usage = tracker.summary(prices)  # Section 15
+    result |= {"cost_usd": usage.cost_usd, "tokens": usage.input_tokens + usage.output_tokens,
+               "model_calls": usage.calls, "steps": {n: round(ms) for n, ms in
+                                                     usage.node_ms().items()},
+               "model": state.get("model")}
     return result, documents
 
 
@@ -109,11 +119,13 @@ def run_full(examples: list[Example], settings: Settings, judge: bool, show: boo
     from app.providers.embeddings import get_embeddings
     from app.providers.llm import get_llm
     from app.tools.database import SqlDatabase
+    from app.usage import price_table
     from evals.judge import judge_answer
 
     # The eval measures answer quality, not access control (tests/test_tenancy.py does
     # that): with AUTH=on the search would refuse to run without a user's scope.
-    settings = settings.model_copy(update={"auth": "off"})
+    # Section 15: and with no answer cache. A cached answer would measure the cache.
+    settings = settings.model_copy(update={"auth": "off", "cache": "off"})
     llm = get_llm(settings)
     judge_llm = get_llm(settings, settings.judge_model or None) if judge else None
     store = InMemoryVectorStore(get_embeddings(settings))
@@ -122,13 +134,14 @@ def run_full(examples: list[Example], settings: Settings, judge: bool, show: boo
     if (database := SqlDatabase.from_settings(settings)) is not None:
         database.ensure()
     graph = graph_from_store(store, llm, settings)
+    prices = price_table(settings.model_prices)
     print(f"{chunks} chunks. Asking {len(examples)} questions"
           f"{' and judging the answers' if judge else ''}.\n", flush=True)
 
     rows = []
     for number, example in enumerate(examples, start=1):
         try:
-            result, documents = ask(graph, example.question)
+            result, documents = ask(graph, example.question, prices)
         except Exception as error:  # noqa: BLE001 - one failure shouldn't stop the run
             result, documents = {"error": f"{type(error).__name__}: {error}"[:300]}, []
         row = score_example(example, result)
@@ -136,7 +149,10 @@ def run_full(examples: list[Example], settings: Settings, judge: bool, show: boo
             row |= judge_answer(judge_llm, example, result, documents)
         row |= {"question": example.question, "route": result.get("route"),
                 "answer": result.get("answer", ""), "sql": result.get("sql"),
-                "contexts": result.get("contexts", [])}  # for evals/ragas_eval.py
+                "contexts": result.get("contexts", []),  # for evals/ragas_eval.py
+                "seconds": result.get("seconds"), "cost_usd": result.get("cost_usd"),
+                "tokens": result.get("tokens"), "steps": result.get("steps"),
+                "model": result.get("model")}  # Section 15
         rows.append(row)
         print(f"  {number:>2}/{len(examples)} {mark(row)} {example.id}", flush=True)
         if show:
@@ -193,13 +209,14 @@ def save_baseline(mode: str, summary: dict, dataset: Path) -> None:
 def print_summary(summary: dict, baseline: dict) -> None:
     previous = baseline.get("metrics") or {}
     changes = {key: change for key, _, _, change in compare(summary, previous)}
-    print(f"\n{'metric':<18} {'value':>7} {'baseline':>9} {'change':>8}")
+    print(f"\n{'metric':<19} {'value':>8} {'baseline':>9} {'change':>9}")
     for key, value in summary.items():
         if key in ("questions", "errors"):
             continue
-        before = f"{previous[key]:.2f}" if key in previous else "–"
-        change = f"{changes[key]:+.2f}" if key in changes else ""
-        print(f"{key:<18} {value:>7.2f} {before:>9} {change:>8}")
+        digits = 5 if key == "cost_per_question" else 0 if key == "tokens_per_question" else 2
+        before = f"{previous[key]:.{digits}f}" if key in previous else "–"
+        change = f"{changes[key]:+.{digits}f}" if key in changes else ""
+        print(f"{key:<19} {value:>8.{digits}f} {before:>9} {change:>9}")
     print(f"\n{summary['questions']} questions, {summary['errors']} errors")
 
 

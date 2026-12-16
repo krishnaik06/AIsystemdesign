@@ -36,6 +36,8 @@ AuthMode = Literal["off", "on"]
 InputGuardMode = Literal["off", "rules", "llm", "nemo"]  # Section 14 (nemo: 14b)
 DocumentScan = Literal["off", "flag", "drop"]
 GroundingCheck = Literal["off", "warn", "block"]
+CacheMode = Literal["off", "exact", "semantic"]  # Section 15
+ModelRouting = Literal["off", "rules"]
 
 
 class Settings(BaseSettings):
@@ -205,6 +207,32 @@ class Settings(BaseSettings):
     # policy. One small LLM call per answer. Needs `uv sync --extra nemo`
     nemo_output_check: bool = False
 
+    # ---- Performance and cost (Section 15) ----
+    # The answer cache (app/cache/answers.py):
+    #   off       every question runs the whole graph
+    #   exact     the same question again (case and punctuation aside): answered in ~5 ms
+    #   semantic  exact, then a question with the same meaning and the same names and
+    #             numbers: one embedding call per question
+    cache: CacheMode = "exact"
+    cache_db: str = "storage/cache.db"  # relative to the project
+    cache_ttl_hours: float = 24.0  # a cached answer is given this long (and until ingest)
+    # semantic: how close in meaning (cosine, 0-1). Too low gives wrong answers; tune it
+    # with:  uv run python -m evals.cache_eval
+    semantic_cache_threshold: float = 0.92
+    # Model routing: off | rules (hard questions → STRONG_MODEL, for the answer only)
+    model_routing: ModelRouting = "off"
+    strong_model: str = "gpt-4o"
+    context_token_budget: int = 0  # the passages sent to the answer, in tokens. 0 = all
+    max_answer_tokens: int = 0  # the longest answer the model may write. 0 = no limit
+    max_concurrency: int = 8  # model calls run at once by batches (ingestion)
+    # Prices per 1M tokens, on top of the built-in ones (app/usage/prices.py), as JSON:
+    # {"gpt-4o-mini": [0.15, 0.075, 0.60]}  input, cached input, output
+    model_prices: dict[str, list[float]] = {}
+    # Every request's tokens and cost, per user (GET /usage, `cli usage`)
+    usage_db: str = "storage/usage.db"
+    # A user who has spent this much today (UTC) gets 429 until tomorrow. 0 = no limit
+    user_daily_budget_usd: float = 0.0
+
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
         if not 0 < self.keep_recent < self.summarize_after:
@@ -226,6 +254,16 @@ class Settings(BaseSettings):
         unknown = set(self.redact) - {"card", "ssn", "iban", "secret", "email", "phone"}
         if unknown:
             raise ValueError(f"REDACT: unknown kinds {sorted(unknown)}")
+        return self
+
+    @model_validator(mode="after")
+    def check_performance(self) -> "Settings":
+        if not 0 < self.semantic_cache_threshold <= 1:
+            raise ValueError("SEMANTIC_CACHE_THRESHOLD must be above 0 and at most 1")
+        if self.max_concurrency < 1:
+            raise ValueError("MAX_CONCURRENCY must be 1 or more")
+        if any(len(p) != 3 for p in self.model_prices.values()):
+            raise ValueError("MODEL_PRICES: each model needs [input, cached input, output]")
         return self
 
     @model_validator(mode="after")

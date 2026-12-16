@@ -75,6 +75,16 @@ def no_network(request, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_ex)
 
 
+@pytest.fixture(autouse=True)
+def no_disk_caches(monkeypatch):
+    """Section 15: tests never read or write storage/cache.db and storage/usage.db, and the
+    answer cache is off unless a test turns it on: a test asking the same question twice
+    expects two answers from its scripted LLM, not one and a cache hit."""
+    monkeypatch.setenv("CACHE", "off")
+    monkeypatch.setenv("CACHE_DB", ":memory:")
+    monkeypatch.setenv("USAGE_DB", ":memory:")
+
+
 # ---------------------------------------------------------------
 # Settings and snapshots
 # ---------------------------------------------------------------

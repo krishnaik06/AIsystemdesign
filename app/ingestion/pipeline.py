@@ -80,7 +80,7 @@ def add_context(chunks: list[Document], documents: list[Document], settings: Set
             from app.providers.llm import get_llm
 
             llm = get_llm(settings)
-        return add_llm_context(chunks, documents, llm)
+        return add_llm_context(chunks, documents, llm, settings.max_concurrency)  # Section 15
     return chunks
 
 

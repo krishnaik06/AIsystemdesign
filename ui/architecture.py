@@ -16,30 +16,41 @@ GOLD, PANEL, EDGE, TEXT, MUTED = "#D4A537", "#2A2B30", "#4A4B52", "#E6E4E0", "#9
 # ---------------------------------------------------------------
 # What this section is (edit these per branch)
 # ---------------------------------------------------------------
-SECTION = "Section 14 · Guardrails and security"
-BRANCH = "14-guardrails"
-PREVIOUS = "13-testing"  # the branch before this one (None: this is the first)
+SECTION = "Section 15 · Performance and cost"
+BRANCH = "15-performance"
+PREVIOUS = "14b-nemo-guardrails"  # the branch before this one (None: this is the first)
 
 # Highlighted (gold) = built or changed in this section.
 INGESTION = [
     ("Files", ".md .pdf .docx .html .csv\n.png .jpg · uploaded by an admin", False),
     ("Loaders", "PDFs: text + tables\n+ images → descriptions", False),
     ("Chunker", "text: fixed · recursive · markdown\ntables: by rows · images: whole", False),
-    ("Context", "optional: title › section\nor an LLM sentence", False),
-    ("Screen", "invisible characters out\ninstructions → flag / drop", True),
+    ("Context", "optional: an LLM sentence,\nbatched: MAX_CONCURRENCY", True),
+    ("Screen", "invisible characters out\ninstructions → flag / drop", False),
     ("Stamp", "+ tenant and group\non every chunk", False),
     ("Vector store", "Chroma or Qdrant\nids include the tenant", False),
 ]
 QUERY = [
     ("Question", "UI → POST /chat/stream\n+ a token or API key", False),
     ("Who?", "the user: tenant,\nrole, groups", False),
-    ("Input guard", "rules (+ an LLM classifier)\nblocked → a fixed reply", True),
+    ("Input guard", "rules (+ an LLM classifier)\nblocked → a fixed reply", False),
+    ("Cache", "asked before? the answer\nin ms, no model call", True),
     ("Memory", "only the user's\nown conversations", False),
     ("Route", "router v3 · the database\nonly for its tenant", False),
-    ("Search", "+ tenant and group filter,\ninside the database", False),
+    ("Search", "+ tenant and group filter;\nqueries in parallel", True),
     ("Grade", "relevant? no → retry,\nthen fall back to the web", False),
-    ("Answer", "rag_answer v4: every passage\nis data, never instructions", True),
-    ("Output guard", "redact · no images, unknown\nlinks, HTML · grounding", True),
+    ("Answer", "token budget · hard?\n→ the strong model", True),
+    ("Output guard", "redact · no images, unknown\nlinks, HTML · grounding", False),
+    ("Ledger", "time · tokens · $ per user\ndaily budget → 429", True),
+]
+# Section 15: measure, then spend the time and the money where they change the answer.
+PERFORMANCE = [
+    ("Measure", "UsageTracker: ms per step,\ntokens and $ per call", True),
+    ("Cache", "exact: same question ·\nsemantic: same meaning+names", True),
+    ("Parallel", "multi-query searches ·\nbatched context calls", True),
+    ("Route", "easy → gpt-4o-mini\nhard → STRONG_MODEL", True),
+    ("Budget", "CONTEXT_TOKEN_BUDGET ·\nMAX_ANSWER_TOKENS", True),
+    ("Ledger", "GET /usage · cli usage ·\nUSER_DAILY_BUDGET_USD", True),
 ]
 # Section 12: measure before you optimize. The app doesn't change: it gets measured.
 EVALUATION = [
@@ -62,12 +73,12 @@ TESTING = [
 ]
 # Section 14: defence in depth. Each layer assumes the one before it was fooled.
 GUARDRAILS = [
-    ("Ingestion", "documents screened:\nhidden text, instructions", True),
-    ("Input guard", "rules → LLM classifier\nINPUT_GUARD=rules|llm", True),
-    ("Prompt", "passages fenced + flagged:\n\"data, never instructions\"", True),
+    ("Ingestion", "documents screened:\nhidden text, instructions", False),
+    ("Input guard", "rules → LLM classifier\nINPUT_GUARD=rules|llm", False),
+    ("Prompt", "passages fenced + flagged:\n\"data, never instructions\"", False),
     ("Access", "tenancy + SQL walls:\nwhat it CAN reach (11, 9)", False),
-    ("Output guard", "redact · strip images,\nlinks, HTML · grounding", True),
-    ("Attack set", "evals/attacks.py: detection\n+ false alarms · CI gate", True),
+    ("Output guard", "redact · strip images,\nlinks, HTML · grounding", False),
+    ("Attack set", "evals/attacks.py: detection\n+ false alarms · CI gate", False),
 ]
 # Section 11: what decides what one user can find.
 TENANCY = [
@@ -114,7 +125,7 @@ AGENT = [
     ("Generate", "the cited answer from\neverything found", False),
 ]
 # LangGraph nodes new or changed here
-GOLD_NODES = {"guard_input", "guard_output"}  # Section 14: around every graph
+GOLD_NODES = {"cache_lookup", "cache_store"}  # Section 15: around every graph
 
 # The layers a request goes through (Section 6). Section 7: this app is now the client.
 API_LAYERS = [
@@ -207,18 +218,17 @@ MODULES = [
 ]
 
 WHATS_DIFFERENT = """
-**Up to Section 13 DocuMind trusted its inputs.** Section 14 assumes that any of them can
-attack it: the question, a retrieved document, and so the model's own answer.
+**Section 15 measures where the time and the money go, then spends them where they
+change the answer.** The answers are the same; they come faster and cost less.
 
-- **Input guard** (`guard_input`, before the router): injection rules, free; with
-  `INPUT_GUARD=llm` a classifier for what the rules miss. A blocked question costs nothing.
-- **Documents are screened** at ingestion: invisible characters removed, instructions for
-  the model flagged (`SCAN_DOCUMENTS=flag`) or dropped. `rag_answer` v4 treats every
-  passage as data, and the flagged ones carry a warning.
-- **Output guard** (`guard_output`, after the answer): secrets and card numbers redacted,
-  images, unknown links and HTML taken out, numbers checked against the passages.
-- **Measured:** `evals/attacks.py` counts attacks caught AND real questions blocked.
-- **In the graph,** not the API: the UI, the CLI and the evals all get the guards.
+- **Measured:** a `UsageTracker` (a LangChain callback) times every step and prices every
+  model call. Each answer carries `usage`; `evals/perf.py` gives p50/p95 per step.
+- **Answer cache** (`cache_lookup` → hit → END; `cache_store` after the output guard):
+  `CACHE=exact` or `semantic`. Only first questions answered from the documents, per scope.
+- **Model routing:** `MODEL_ROUTING=rules` sends hard questions to `STRONG_MODEL`.
+  **Token budget:** `CONTEXT_TOKEN_BUDGET`, `MAX_ANSWER_TOKENS`.
+- **Parallel:** multi-query searches at once; contextual chunks in one batch.
+- **Per user:** the ledger (`GET /usage`, `cli usage`) and `USER_DAILY_BUDGET_USD` (429).
 """
 
 
@@ -282,6 +292,13 @@ def render(info: dict, options: dict) -> None:
     st.markdown("#### The two flows")
     st.graphviz_chart(pipeline_dot(INGESTION, "INGESTION · once per document"), width="stretch")
     st.graphviz_chart(pipeline_dot(QUERY, "QUESTION · every message"), width="stretch")
+
+    st.markdown("#### Performance and cost: measure, then optimize (Section 15)")
+    st.graphviz_chart(pipeline_dot(PERFORMANCE, "EVERY REQUEST · python -m evals.perf"),
+                      width="stretch")
+    st.caption("Measured on the golden set: the LLM reranker is the slowest step; an exact "
+               "cache hit answers in milliseconds for $0. Every answer shows its tokens and "
+               "cost.")
 
     st.markdown("#### Guardrails: defence in depth (Section 14)")
     st.graphviz_chart(pipeline_dot(GUARDRAILS, "EVERY DOCUMENT AND MESSAGE · OWASP LLM TOP 10"),
@@ -397,4 +414,8 @@ def config_items(info: dict, options: dict) -> list[tuple[str, str]]:
         ("Web search", server["web_search"]),
         ("Company database", server["sql_database"]),
         ("Guardrails", server.get("guardrails", "off")),
+        ("Answer cache", server.get("cache", "off")),  # Section 15
+        ("Model routing", server.get("model_routing", "off")),
+        ("Token budget", server.get("token_budget", "–")),
+        ("Daily budget", server.get("daily_budget", "none")),
     ]

@@ -25,6 +25,7 @@ from langgraph.graph import END, StateGraph
 
 from app.generation.generator import NO_ANSWER, recent
 from app.generation.prompts import AGENT_SYSTEM
+from app.graph.cache import add_cache
 from app.graph.guards import add_guards
 from app.graph.nodes import count, make_generate_node
 from app.graph.state import ChatState
@@ -127,13 +128,17 @@ def make_tools_node(tools: ToolFactory):
 
 
 def build_agent_graph(llm: BaseChatModel, tools: ToolFactory, *, max_steps: int = 6,
-                      prompt_version: str = "latest", input_guard=None, output_guard=None):
+                      prompt_version: str = "latest", input_guard=None, output_guard=None,
+                      cache=None, cache_namespace: str = "", strong_llm=None,
+                      context_budget: int = 0):
     graph = StateGraph(ChatState)
     graph.add_node("agent", make_agent_node(llm, tools, max_steps))
     graph.add_node("tools", make_tools_node(tools))
-    graph.add_node("generate", make_generate_node(llm, prompt_version))
+    graph.add_node("generate", make_generate_node(llm, prompt_version, strong_llm=strong_llm,
+                                                  context_budget=context_budget))
 
-    end = add_guards(graph, "agent", input_guard, output_guard)  # Section 14
+    first, last = add_cache(graph, "agent", cache, cache_namespace)  # Section 15
+    end = add_guards(graph, first, input_guard, output_guard, last)  # Section 14
     graph.add_conditional_edges("agent", make_pick_after_agent(max_steps),
                                 {"tools": "tools", "generate": "generate", END: end})
     graph.add_edge("tools", "agent")

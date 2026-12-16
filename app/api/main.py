@@ -10,6 +10,7 @@ create_app() puts the pieces together:
     errors        every failure → one JSON shape (errors.py)
     routes        /health (open) · /chat, /sessions, /documents, /jobs, /info, /me
                   (signed in: Section 11) · /auth/token (your API key → a token)
+                  · /usage (Section 15: tokens and cost, per user)
 """
 
 import logging
@@ -22,7 +23,7 @@ from fastapi import Depends, FastAPI, Request
 from app import __version__
 from app.api.deps import current_user
 from app.api.errors import add_error_handlers
-from app.api.routes import auth, chat, documents, health, info, sessions
+from app.api.routes import auth, chat, documents, health, info, sessions, usage
 from app.api.services import Services, build_services
 from app.config import get_settings
 
@@ -67,6 +68,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     app.include_router(sessions.router, dependencies=protected)
     app.include_router(documents.router, dependencies=protected)
     app.include_router(info.router, dependencies=protected)
+    app.include_router(usage.router, dependencies=protected)  # Section 15
     return app
 
 

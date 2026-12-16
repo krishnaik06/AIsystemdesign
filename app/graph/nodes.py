@@ -10,6 +10,7 @@ write a short line to "actions" (what happened), shown by the UI and the CLI.
 """
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
@@ -25,6 +26,7 @@ from app.generation.generator import (
     retry_query,
     write_sql,
 )
+from app.generation.routing import why_hard, within_budget
 from app.graph.state import ChatState
 from app.retrieval.hybrid import reciprocal_rank_fusion
 from app.retrieval.parents import ParentExpander
@@ -80,7 +82,12 @@ def make_retrieve_node(retriever: BaseRetriever):
         """Search with every query (only matching chunks, if filtered); merge with RRF."""
         queries = state.get("queries") or [state["question"]]
         filters = state.get("filters")
-        results = [retrieve_chunks(retriever, q, filters) for q in queries]
+        if len(queries) == 1:
+            results = [retrieve_chunks(retriever, queries[0], filters)]
+        else:  # Section 15: the searches at the same time, not one after another
+            with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+                results = list(pool.map(lambda q: retrieve_chunks(retriever, q, filters),
+                                        queries))
         if len(results) == 1:
             documents = results[0]
         else:
@@ -120,21 +127,41 @@ def context_is_weak(documents: list[Document], min_relevance: float | None) -> b
     return max(scores) < min_relevance
 
 
+def model_name(llm: BaseChatModel) -> str:
+    return getattr(llm, "model_name", "") or getattr(llm, "model", "") or type(llm).__name__
+
+
 def make_generate_node(llm: BaseChatModel, prompt_version: str = "latest",
-                       min_relevance: float | None = None):
+                       min_relevance: float | None = None, *,
+                       strong_llm: BaseChatModel | None = None, context_budget: int = 0):
     def generate(state: ChatState) -> dict:
         """Answer from the chunks as a RagAnswer, then check its citations.
 
         Weak context → "I don't know" WITHOUT calling the LLM: a model handed passages
         tends to answer from them even when they are off-topic.
+
+        Section 15: the passages are cut to CONTEXT_TOKEN_BUDGET, and with model routing
+        a hard question is answered by the strong model.
         """
         documents = state["documents"]
         if context_is_weak(documents, min_relevance):
             return {"answer": NO_ANSWER, "answerable": False, "citations": []}
-        result = generate_answer(llm, state["question"], documents, state.get("history"),
+        update, actions = {}, []
+        kept = within_budget(documents, context_budget)
+        if len(kept) < len(documents):
+            update["documents"] = documents = kept  # the [n] in the answer = these passages
+            actions.append(f"budget → {count(len(kept), 'passage')} fit in {context_budget} "
+                           "tokens")
+        chosen = llm
+        if strong_llm is not None:
+            reason = why_hard(state["question"], documents)
+            chosen = strong_llm if reason else llm
+            actions.append(f"model → {model_name(chosen)} ({reason or 'easy question'})")
+        result = generate_answer(chosen, state["question"], documents, state.get("history"),
                                  prompt_version)
-        return {"answer": result.answer, "answerable": result.answerable,
-                "citations": check_citations(result, documents)}
+        return {**update, "answer": result.answer, "answerable": result.answerable,
+                "citations": check_citations(result, documents), "model": model_name(chosen),
+                **({"actions": actions} if actions else {})}
 
     return generate
 

@@ -14,6 +14,7 @@ remembers (🧠 Memory).
 Section 9: the graph may look in the documents, the company database or the web, grade
 what it found and search again. Each answer shows where it came from and what happened
 (🧭), and the sidebar switches between the workflow and the agent.
+Section 15: each answer shows what it cost (tokens, $) and whether it came from the cache.
 Colours come from .streamlit/config.toml; the few extra styles are in CSS below.
 """
 
@@ -177,6 +178,20 @@ def show_citations(citations: list[dict]) -> None:
             st.markdown(f'<div class="quote">“{quote}”</div>', unsafe_allow_html=True)
 
 
+def usage_text(message: dict) -> str:
+    """Section 15: ' · ⚡ cached · 1,850 tokens · $0.00041 · gpt-4o' (from ChatResponse)."""
+    usage, parts = message.get("usage") or {}, []
+    if message.get("cached"):
+        parts.append(f"⚡ cached ({message['cached']})")
+    if usage:
+        tokens = usage["input_tokens"] + usage["output_tokens"]
+        parts.append(f"{usage['model_calls']} model calls · {tokens:,} tokens · "
+                     f"${usage['cost_usd']:.5f}")
+    if message.get("model"):
+        parts.append(html.escape(message["model"]))
+    return "".join(f" · {p}" for p in parts)
+
+
 def assistant_body(message: dict) -> None:
     """Everything inside an assistant message: answer, timing, citations, passages."""
     if message.get("error"):
@@ -188,7 +203,7 @@ def assistant_body(message: dict) -> None:
     st.markdown(message["content"])
     if message.get("seconds") is not None:
         st.markdown(f'<div class="meta">Response time: {message["seconds"]:.2f} seconds'
-                    '</div>', unsafe_allow_html=True)
+                    f'{usage_text(message)}</div>', unsafe_allow_html=True)
     if message.get("queries"):  # the query transform changed what was searched for
         st.caption("🔎 Searched for: " + " · ".join(f"“{q[:120]}”" for q in message["queries"]))
     for warning in message.get("warnings") or []:  # Section 14: the output guard
@@ -557,6 +572,9 @@ if question := st.chat_input("Ask anything, or ask about your documents..."):
                 "actions": result["actions"],  # ...and what happened on the way
                 "sql": result["sql"],
                 "warnings": result.get("warnings") or [],  # Section 14
+                "cached": result.get("cached"),  # Section 15: performance and cost
+                "model": result.get("model"),
+                "usage": result.get("usage"),
             }
         except api.ApiError as error:
             reply = {"role": "assistant", "content": f"⚠️ {error.message}", "error": True}
