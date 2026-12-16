@@ -147,11 +147,18 @@ def graph_from_store(vector_store, llm: BaseChatModel, settings: Settings):
 
 def make_guards(settings: Settings, llm: BaseChatModel) -> dict:
     """Section 14: INPUT_GUARD and OUTPUT_GUARD → the guards build_graph() takes."""
-    return {
-        "input_guard": None if settings.input_guard == "off"
-        else InputGuard(settings.input_guard, llm),
-        "output_guard": OutputGuard.from_settings(settings) if settings.output_guard else None,
-    }
+    input_guard = None if settings.input_guard == "off" else InputGuard(settings.input_guard, llm)
+    output_guard = OutputGuard.from_settings(settings) if settings.output_guard else None
+    if settings.input_guard == "nemo" or settings.nemo_output_check:
+        # Section 14b: NeMo Guardrails (uv sync --extra nemo). One NeMo app for both sides
+        from app.guardrails.nemo_guard import NemoInputGuard, NemoOutputGuard, NemoRails
+
+        nemo = NemoRails.from_settings(settings)
+        if settings.input_guard == "nemo":
+            input_guard = NemoInputGuard(nemo)
+        if settings.nemo_output_check:
+            output_guard = NemoOutputGuard(nemo, output_guard)
+    return {"input_guard": input_guard, "output_guard": output_guard}
 
 
 def create_graph(settings: Settings):

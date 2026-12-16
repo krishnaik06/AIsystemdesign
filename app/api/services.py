@@ -495,7 +495,8 @@ def server_info(services: Services, version: str) -> ServerInfo:
                      f"{s.default_tenant}") if s.auth == "on" else "off (one company)",
             "guardrails": (f"input {s.input_guard} · documents {s.scan_documents} · output "  # 14
                            + (f"on · grounding {s.grounding_check}" if s.output_guard
-                              else "off")),
+                              else "off")
+                           + (" · NeMo output check" if s.nemo_output_check else "")),  # 14b
         },
         defaults=services.chat.defaults,
         choices={

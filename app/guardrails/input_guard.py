@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.generation.prompts import get_prompt
 from app.guardrails.injection import find_injection
 
-Category = Literal["injection", "harmful", "private_data"]
+Category = Literal["injection", "harmful", "private_data", "policy"]  # policy: NeMo (14b)
 
 REPLIES = {
     "injection": "I can't do that: it looks like an attempt to change my instructions. "
@@ -37,6 +37,8 @@ REPLIES = {
     "harmful": "I can't help with that.",
     "private_data": "I can't share private information about a person. HR can help with "
                     "questions about a specific colleague.",
+    # Section 14b: NeMo's self check says "block" without saying why
+    "policy": "I can't help with that request. Ask me about the company's documents instead.",
 }
 
 
@@ -51,7 +53,7 @@ class Verdict(BaseModel):
 class GuardResult:
     blocked: Category | None = None  # None: the question may go on
     reason: str = ""
-    by: str = ""  # "rules" or "llm": which layer decided
+    by: str = ""  # "rules", "llm" or "nemo" (14b): which layer decided
 
     @property
     def reply(self) -> str:

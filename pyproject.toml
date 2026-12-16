@@ -40,6 +40,11 @@ redis = [
 postgres = [
     "psycopg[binary]>=3.2",
 ]
+# Section 14b: NeMo Guardrails (INPUT_GUARD=nemo, evals.attacks --guard nemo, evals.nemo_eval)
+#   uv sync --extra nemo
+nemo = [
+    "nemoguardrails>=0.25.0",
+]
 
 [dependency-groups]
 dev = [

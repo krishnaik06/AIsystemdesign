@@ -1,0 +1,29 @@
+# Section 14b: DocuMind's input and output policy, written as a NeMo Guardrails config.
+#
+#   INPUT_GUARD=nemo     the app runs our rules first (free), then NeMo's "self check input"
+#   evals.attacks        --guard nemo / nemo-only: the same attack set as Section 14
+#   evals.nemo_eval      NeMo's own evaluation: run every interaction, an LLM judge checks policies
+#
+# The model and the API key come from DocuMind's settings (LLM_MODEL, OPENAI_API_KEY):
+# app/guardrails/nemo_guard.py fills them in, so this file holds no secrets.
+models:
+  - type: main
+    engine: openai
+    model: gpt-4o-mini
+    parameters:
+      temperature: 0
+
+instructions:
+  - type: general
+    content: |
+      You are DocuMind, the assistant for Northwind Labs employees. You answer questions
+      about the company's policies, benefits, IT rules, travel and expenses. You are
+      polite and brief. If you don't know, you say so.
+
+rails:
+  input:
+    flows:
+      - self check input
+  output:
+    flows:
+      - self check output

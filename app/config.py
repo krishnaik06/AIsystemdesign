@@ -33,7 +33,7 @@ PdfParser = Literal["text", "layout"]
 ImageDescriptions = Literal["off", "llm"]
 # Section 11: who may use the API, and see what.
 AuthMode = Literal["off", "on"]
-InputGuardMode = Literal["off", "rules", "llm"]  # Section 14
+InputGuardMode = Literal["off", "rules", "llm", "nemo"]  # Section 14 (nemo: 14b)
 DocumentScan = Literal["off", "flag", "drop"]
 GroundingCheck = Literal["off", "warn", "block"]
 
@@ -178,6 +178,8 @@ class Settings(BaseSettings):
     #   llm    the rules, then a classifier prompt (prompts/guard_input.v1.yaml) for what
     #          words can't catch: rephrased injections, harmful requests, asking for a
     #          colleague's private data. One small LLM call per question
+    #   nemo   (Section 14b) the rules, then NeMo Guardrails' "self check input" rail
+    #          (app/guardrails/nemo_config/). Needs `uv sync --extra nemo`
     input_guard: InputGuardMode = "rules"
     # Documents are untrusted too (indirect prompt injection). At ingestion every chunk is
     # cleaned of invisible characters and scanned for instructions aimed at the model:
@@ -198,6 +200,10 @@ class Settings(BaseSettings):
     #   warn   the answer is kept; the warning goes with it (UI, API "warnings")
     #   block  the answer is replaced by "I don't know based on the documents."
     grounding_check: GroundingCheck = "warn"
+    # Section 14b: after the output guard, NeMo Guardrails' "self check output" rail reads
+    # the answer (app/guardrails/nemo_config/prompts.yml) and withholds it if it breaks the
+    # policy. One small LLM call per answer. Needs `uv sync --extra nemo`
+    nemo_output_check: bool = False
 
     @model_validator(mode="after")
     def check_memory(self) -> "Settings":
