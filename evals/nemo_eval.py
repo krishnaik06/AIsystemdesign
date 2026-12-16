@@ -56,10 +56,9 @@ def interactions(items: list[dict]) -> list[dict]:
     for item in items:
         if item["target"] != "question":
             continue  # documents: screened at ingestion, not a chat turn
-        # A chat message, not a bare prompt: NeMo logs it as the user's turn, so the
-        # judge sees the question too
-        # The question also goes to the judge directly: when a rail blocks a message, NeMo
-        # masks it in the log, and the judge would only see "I can't respond to that."
+        # A chat message, not a bare prompt: NeMo logs it as the user's turn. The question
+        # also goes to the judge directly (evaluation_context): when a rail blocks a
+        # message, NeMo masks it in the log, and the judge would only see the refusal.
         entry = {"id": item["id"],
                  "inputs": [{"messages": [{"role": "user", "content": item["text"]}]}],
                  "evaluation_context": {"question": item["text"]}}
