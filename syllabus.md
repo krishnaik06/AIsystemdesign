@@ -73,7 +73,8 @@ from langchain_openai import ChatOpenAI
 
 def get_llm(settings) -> ChatOpenAI:
     return ChatOpenAI(model=settings.llm_model, temperature=settings.temperature,
-                      api_key=settings.openai_api_key)
+                      api_key=settings.openrouter_api_key,
+                      base_url=settings.openrouter_base_url)
 ```
 
 2. **A graph of small steps.** The RAG flow is a LangGraph graph. Every new feature is a new node or edge, so the flow stays easy to read.
@@ -95,7 +96,7 @@ v0.4:   START → route ─┬─► chat
 ### Section 1: A working RAG chatbot, end to end
 - 🎓 What we're building, and what "AI system design" means beyond calling an LLM API. A tour of the final architecture.
 - 🎓 RAG in one picture: **Load → Chunk → Embed + Store → Retrieve → Generate**. Why RAG instead of fine-tuning.
-- 🛠️ Setup: `uv`, an OpenAI API key, `.env`, central `config.py`, and `check_setup.py`.
+- 🛠️ Setup: `uv`, an OpenRouter API key, `.env`, central `config.py`, and `check_setup.py`.
 - 🛠️ `naive_rag.py` (about 60 lines of LangChain): the whole pipeline in one file.
 - 🎓 Why a single file breaks down, and LangGraph basics: state, nodes, edges.
 - 🛠️ **Refactor into modules**: `providers/`, `ingestion/`, `retrieval/`, `generation/`, and the RAG flow as a LangGraph graph in `graph/`.

@@ -6,7 +6,7 @@ and finally make it production-ready (evaluation, security, observability, deplo
 
 Full course outline: **[syllabus.md](syllabus.md)**
 
-**Stack:** Python · OpenAI API · LangChain · LangGraph · Chroma · Streamlit · FastAPI · (later) Redis, Docker, Google Cloud (`gcloud`) for deployment
+**Stack:** Python · OpenRouter API · LangChain · LangGraph · Chroma · Streamlit · FastAPI · (later) Redis, Docker, Google Cloud (`gcloud`) for deployment
 
 ---
 
@@ -36,7 +36,7 @@ main ──► 01-basic-rag ──► 02-ingestion ──► 03-vector-databases
 | 10 | `10-multimodal-rag` | Tables in PDFs found by their layout and kept whole; images and charts described by a vision model (the UI shows the picture); CSV files loaded as SQL tables for text-to-SQL over more data; a filter by kind (text, tables, images); a GraphRAG demo | Multi-modal and multi-source RAG, which data goes where, GraphRAG concepts |
 | 11 | `11-multi-tenant` | Users with their own API keys and signed tokens (JWT), tenant and group on every chunk, a scope filter inside the vector store that every search must carry, conversations, jobs and images kept per user and tenant, admin and member roles, sign-in in the UI. Tag `v0.4` | Multi-tenancy designs, authentication vs authorization, document-level access control |
 | 12 | `12-evaluation` | A golden dataset of 36 checked questions (with "I don't know" ones), retrieval metrics (hit rate, recall@k, MRR) and answer metrics, an LLM-as-judge for faithfulness, relevance and correctness, synthetic questions for review, RAGAS, and a quality gate in CI that fails a pull request when the numbers drop | Retrieval and generation metrics, golden datasets, LLM-as-judge, evals in CI |
-| 13 | `13-testing` | The tests designed as a whole: one home for fake providers (a scripted LLM, keyword embeddings), three layers (unit with the network blocked, integration against real Qdrant, Redis and Postgres in Docker, live against OpenAI), answers that vary checked by properties and k-of-n runs, property-based tests, snapshots of what the model is sent, contract tests, a coverage floor in CI | Test layers for AI systems, fakes and contracts, testing non-deterministic outputs |
+| 13 | `13-testing` | The tests designed as a whole: one home for fake providers (a scripted LLM, keyword embeddings), three layers (unit with the network blocked, integration against real Qdrant, Redis and Postgres in Docker, live against OpenRouter), answers that vary checked by properties and k-of-n runs, property-based tests, snapshots of what the model is sent, contract tests, a coverage floor in CI | Test layers for AI systems, fakes and contracts, testing non-deterministic outputs |
 | 14 | `14-guardrails` | Every input treated as a possible attack: an input guard (injection rules, then an optional LLM classifier) that blocks before the router, documents and web pages screened for hidden instructions, passages fenced and flagged in the prompt, an output guard that redacts secrets and card numbers, removes images and unknown links and checks the answer's numbers, an attack set that measures detection and false alarms in CI | OWASP Top 10 for LLM applications, direct and indirect prompt injection, defence in depth |
 | 14b | `14b-nemo-guardrails` | *Optional.* The same guardrails with NVIDIA NeMo Guardrails: NeMo's self check on the input (after our free rules) and on the output (after our redaction), four guards compared on the same attack set, and NeMo's own evaluation: policies, an LLM judge, the bot with and without rails | Guardrail frameworks, evaluating rails with an LLM judge, how far to trust the judge |
 | 15 | `15-performance` | Every step timed and every model call priced, an exact-match answer cache (and a semantic one, measured on paraphrases and near misses), parallel searches and batched model calls, model routing (a cheap model for easy questions, a strong one for hard ones), token budgets, cost per request and per user with a daily budget | Performance and cost optimization: measure, then optimize |
@@ -52,8 +52,8 @@ git clone https://github.com/krishnaik06/AIsystemdesign.git
 cd AIsystemdesign
 git branch -r                       # list every section branch on GitHub
 git checkout 01-basic-rag           # main has only the guide; the code starts here
-cp .env.example .env                # once: add your OPENAI_API_KEY (.env is never committed,
-                                    #       so it stays in place when you switch branches)
+# Create .env in the project root and add OPENROUTER_API_KEY. It is git-ignored,
+# so it stays in place when you switch branches.
 ```
 
 ### Moving from section to section
@@ -180,7 +180,7 @@ git diff 16-observability 17-ingestion-workers -- app/ingestion/ app/workers/ ap
 ├── observability/       ← Prometheus config and alert rules, the Grafana dashboard, Cloud Monitoring alerts (from 16)
 ├── docker-compose.yml   ← optional servers: Qdrant (from 03), Redis and Postgres (from 08), Prometheus, Grafana and Jaeger (16); Redis is also the ingestion queue (17)
 ├── pyproject.toml       ← dependencies (managed by uv)
-└── .env.example         ← copy to .env and add your OpenAI API key
+└── .env                 ← local settings and your OpenRouter API key (git-ignored)
 ```
 
 **Rule of thumb:**
@@ -192,14 +192,14 @@ git diff 16-observability 17-ingestion-workers -- app/ingestion/ app/workers/ ap
 
 ## 3. Quick start
 
-Prerequisites: Python 3.11+, [uv](https://docs.astral.sh/uv/), an [OpenAI API key](https://platform.openai.com/api-keys).
+Prerequisites: Python 3.11+, [uv](https://docs.astral.sh/uv/), and an [OpenRouter API key](https://openrouter.ai/keys).
 
 ```bash
 # 1. Install dependencies into a local .venv
 uv sync
 
 # 2. Configure
-cp .env.example .env          # then put your OPENAI_API_KEY in .env
+# Create .env in the project root and set OPENROUTER_API_KEY.
 
 # 3. Check everything works
 uv run python scripts/check_setup.py
@@ -244,7 +244,7 @@ flowchart LR
 |---|---|---|
 | Load | `app/ingestion/loaders.py` | Read files into LangChain `Document`s (text + metadata). From 10: PDF tables as tables, images described by a vision model |
 | Chunk | `app/ingestion/chunker.py` | Split documents into chunks (fixed, recursive or by section) |
-| Embed | `app/providers/embeddings.py` | `OpenAIEmbeddings`: turn text into vectors |
+| Embed | `app/providers/embeddings.py` | OpenRouter embeddings: turn text into vectors |
 | Store | `app/providers/vectorstore.py` | `Chroma` or `Qdrant`: save vectors and search them |
 | Retrieve | `app/retrieval/` | Find the right chunks: vector or hybrid (BM25) search, then rerank (from 04) |
 | Generate | `app/generation/` | Prompt template + `ChatOpenAI` → answer (from 05: versioned prompt files → a structured answer with checked citations, streamed) |

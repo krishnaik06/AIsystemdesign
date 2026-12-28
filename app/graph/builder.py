@@ -41,7 +41,7 @@ def build_graph(llm: BaseChatModel, retriever: BaseRetriever):
 
 
 def create_graph(settings: Settings):
-    """Build the graph with the real components (OpenAI + Chroma) from settings."""
+    """Build the graph with the real components (OpenRouter + Chroma) from settings."""
     vector_store = get_vector_store(settings, get_embeddings(settings))
     retriever = get_retriever(vector_store, settings.top_k)
     return build_graph(get_llm(settings), retriever)

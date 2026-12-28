@@ -10,4 +10,4 @@ from app.config import Settings
 @pytest.fixture
 def settings() -> Settings:
     """Settings for tests: a dummy key, and never read your real .env file."""
-    return Settings(_env_file=None, openai_api_key="sk-test-not-a-real-key")
+    return Settings(_env_file=None, openrouter_api_key="sk-test-not-a-real-key")

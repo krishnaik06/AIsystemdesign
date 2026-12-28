@@ -26,7 +26,7 @@ def fresh_state():
 @pytest.fixture
 def offline_app(monkeypatch, tmp_path):
     """The app with a dummy key, an empty temporary store and a scripted fake LLM."""
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-real-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test-not-a-real-key")
     monkeypatch.setenv("CHROMA_PATH", str(tmp_path / "chroma"))
 
     def fake_build_graph(llm, retriever):
@@ -40,11 +40,11 @@ def offline_app(monkeypatch, tmp_path):
 
 
 def test_missing_key_shows_setup_instructions(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "")  # environment beats .env
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")  # environment beats .env
     app = AppTest.from_file(APP, default_timeout=60).run()
 
     assert not app.exception
-    assert "OPENAI_API_KEY is not set" in app.error[0].value
+    assert "OPENROUTER_API_KEY is not set" in app.error[0].value
 
 
 def test_empty_knowledge_base(offline_app):

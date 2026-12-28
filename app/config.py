@@ -14,31 +14,34 @@ from pathlib import Path
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT = Path(__file__).resolve().parents[1]  # the project folder
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
     app_name: str = "DocuMind"
 
-    # ---- OpenAI ----
-    # SecretStr hides the key when printed or logged: it shows '**********'.
-    openai_api_key: SecretStr | None = None
-    llm_model: str = "gpt-4o-mini"
-    temperature: float = 0.0
-    embedding_model: str = "text-embedding-3-small"
+    # ---- OpenRouter ----
+    openrouter_api_key: SecretStr | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
-    # ---- Vector store (Chroma, saved on disk) ----
-    chroma_path: str = "storage/chroma"  # relative to the project folder
+    llm_model: str = "nvidia/nemotron-3.5-super-vl:free"
+    temperature: float = 0.0
+    embedding_model: str = "openai/text-embedding-3-small"
+
+    # ---- Vector store ----
+    chroma_path: str = "storage/chroma"
     collection_name: str = "documind"
 
     # ---- RAG ----
-    chunk_size: int = 800  # max characters per chunk
-    chunk_overlap: int = 150  # characters shared by neighbouring chunks
-    top_k: int = 4  # chunks retrieved per question
+    chunk_size: int = 800
+    chunk_overlap: int = 150
+    top_k: int = 4
 
 
 @lru_cache

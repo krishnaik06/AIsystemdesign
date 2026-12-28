@@ -125,12 +125,12 @@ st.markdown(
 st.divider()
 
 # No API key → explain how to fix it, and stop.
-key = settings.openai_api_key
+key = settings.openrouter_api_key
 if key is None or not key.get_secret_value().strip():
     st.error(
-        "**OPENAI_API_KEY is not set.**\n\n"
-        "1. `cp .env.example .env`\n"
-        "2. Paste your key after `OPENAI_API_KEY=` in `.env`\n"
+        "**OPENROUTER_API_KEY is not set.**\n\n"
+        "1. Create a `.env` file in the project root.\n"
+        "2. Add `OPENROUTER_API_KEY=your-key` to `.env`\n"
         "3. Restart: `uv run streamlit run ui/streamlit_app.py`"
     )
     st.stop()

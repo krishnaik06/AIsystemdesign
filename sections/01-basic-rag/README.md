@@ -32,7 +32,7 @@ and can cite sources. Fine-tuning is for changing a model's *style or behaviour*
 |---|---|---|
 | 1.1 | What we'll build, and what "AI system design" means | 🎓 |
 | 1.2 | RAG in one picture | 🎓 |
-| 1.3 | Setup: uv, OpenAI key, `.env`, `config.py`, `check_setup.py` | 🛠️ |
+| 1.3 | Setup: uv, OpenRouter key, `.env`, `config.py`, `check_setup.py` | 🛠️ |
 | 1.4 | RAG in one file with LangChain (`naive_rag.py`) | 🛠️ |
 | 1.5 | Why a single file breaks down | 🎓 |
 | 1.6 | LangGraph basics: state, nodes, edges | 🎓 |
@@ -71,7 +71,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 uv sync                                     # install everything into .venv
-cp .env.example .env                        # then paste your key after OPENAI_API_KEY=
+# Create .env in the project root and set OPENROUTER_API_KEY.
 uv run python scripts/check_setup.py        # ✅ / ❌ for Python, .env, key, and a test call
 ```
 
@@ -90,7 +90,7 @@ About 60 lines, top to bottom:
 |---|---|
 | 1. Load | read `.md` files → `Document(page_content, metadata)` |
 | 2. Chunk | `RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=150)` |
-| 3. Embed + store | `InMemoryVectorStore.from_documents(chunks, OpenAIEmbeddings())` |
+| 3. Embed + store | `InMemoryVectorStore.from_documents(chunks, embeddings)` using the OpenRouter-configured client |
 | 4. Retrieve | `vector_store.as_retriever(search_kwargs={"k": 4})` |
 | 5. Generate | `ChatPromptTemplate` → `ChatOpenAI` (`prompt \| llm`) |
 
@@ -106,7 +106,7 @@ About 60 lines, top to bottom:
 |---|---|
 | Vectors live in memory | Every start re-embeds every document: slow, and you pay again |
 | Settings hard-coded | A different model or chunk size means editing code |
-| Everything at module level | Nothing can be tested without calling OpenAI |
+| Everything at module level | Nothing can be tested without calling OpenRouter |
 | Load, retrieve and answer tangled together | Improving retrieval later means rewriting the whole file |
 
 ## 🎓 1.6 LangGraph basics
