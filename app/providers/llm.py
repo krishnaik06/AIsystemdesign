@@ -9,5 +9,7 @@ def get_llm(settings: Settings) -> ChatOpenAI:
         model=settings.llm_model,
         temperature=settings.temperature,
         api_key=settings.openai_api_key,
+        base_url=settings.openai_base_url,
+        use_responses_api=False,
         max_retries=2,  # retry short network hiccups automatically
     )
