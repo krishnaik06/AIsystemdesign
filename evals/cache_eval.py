@@ -58,8 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     overrides = parse_overrides(args.set)
     settings = Settings(**overrides) if overrides else get_settings()
-    if settings.openai_api_key is None:
-        print("evals.cache_eval embeds the questions: it needs OPENAI_API_KEY.")
+    if settings.openrouter_api_key is None:
+        print("evals.cache_eval embeds the questions: it needs OPENROUTER_API_KEY.")
         return 2
     from app.providers.embeddings import get_embeddings
 

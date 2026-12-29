@@ -177,7 +177,7 @@ The **folder** decides the layer, so a test can't forget its marker:
 ```text
 tests/*.py              unit           uv run pytest
 tests/integration/      integration    uv run pytest --integration   (Docker services)
-tests/live/             live           uv run pytest --live          (OPENAI_API_KEY)
+tests/live/             live           uv run pytest --live          (OPENROUTER_API_KEY)
 ```
 
 `tests/conftest.py` adds the markers and the flags. Without its flag a layer is
@@ -304,7 +304,7 @@ the **same** test on both:
 def embeddings(request):
     if request.param == "fake":
         return KeywordEmbeddings()
-    return get_embeddings(live_settings(request.getfixturevalue("openai_key")))
+    return get_embeddings(live_settings(request.getfixturevalue("openrouter_key")))
 
 
 def test_a_related_text_is_closer_than_an_unrelated_one(embeddings): ...
@@ -409,7 +409,7 @@ does what the code expects.** Run them before changing `LLM_MODEL` or a prompt v
 |---|---|---|
 | CI · Lint + unit tests | every push | ruff, `pytest --cov` (fails below 85%) |
 | CI · Integration tests | every push | GitHub starts Qdrant, Redis, Postgres as `services:`, then `pytest --integration -m integration` |
-| Live tests | 03:00 UTC daily, or by hand | `pytest --live -m live`, with the `OPENAI_API_KEY` secret |
+| Live tests | 03:00 UTC daily, or by hand | `pytest --live -m live`, with the `OPENROUTER_API_KEY` secret |
 | Evals (Section 12) | every PR | the golden set, gated |
 
 `services:` is CI's version of `docker compose up`: the containers start next to the job,
@@ -428,7 +428,7 @@ and live tables above adds behaviour that line coverage can't see.
 |---|---|
 | `tests/fakes.py` | **new:** `ScriptedLLM`, `RuleLLM`, `KeywordEmbeddings`, `FixedRetriever`, `FakeWeb`, reply builders |
 | `tests/checks.py` | **new:** `answer_problems`, `similarity`, `similar_problems`, `most_runs` |
-| `tests/conftest.py` | layers by folder, `--integration` / `--live` / `--update-snapshots`, network guard, `snapshot`, `openai_key` |
+| `tests/conftest.py` | layers by folder, `--integration` / `--live` / `--update-snapshots`, network guard, `snapshot`, `openrouter_key` |
 | `tests/test_testing.py` | **new:** tests for the fakes, checks and guard (19) |
 | `tests/test_properties.py` | **new:** Hypothesis rules (10) |
 | `tests/test_snapshots.py`, `tests/snapshots/` | **new:** the 4 requests the model receives |

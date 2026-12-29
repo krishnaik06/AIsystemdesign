@@ -239,7 +239,7 @@ def test_free_mode_skips_questions_it_cannot_measure():
 
 
 def test_full_mode_without_a_key_explains_instead_of_crashing(sandbox, capsys, monkeypatch):
-    monkeypatch.setattr(runner, "get_settings", lambda: Settings(openai_api_key=""))
+    monkeypatch.setattr(runner, "get_settings", lambda: Settings(openrouter_api_key=""))
     assert runner.main([]) == 2
     assert "--free" in capsys.readouterr().out
 

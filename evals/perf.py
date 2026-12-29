@@ -270,8 +270,8 @@ def main(argv: list[str] | None = None) -> int:
     overrides = parse_overrides(args.set)
     settings = Settings(**overrides) if overrides else get_settings()
     settings = settings.model_copy(update={"auth": "off", "cache": "off"})
-    if settings.openai_api_key is None:
-        print("evals.perf measures the real pipeline: it needs OPENAI_API_KEY.")
+    if settings.openrouter_api_key is None:
+        print("evals.perf measures the real pipeline: it needs OPENROUTER_API_KEY.")
         return 2
     if args.ingest:
         ingest_batching(args.ingest, settings)

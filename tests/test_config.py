@@ -7,7 +7,7 @@ from app.providers.llm import get_llm
 
 def test_defaults(settings):
     assert settings.app_name == "DocuMind"
-    assert settings.llm_model == "gpt-4o-mini"
+    assert settings.llm_model == "nvidia/nemotron-3.5-super-vl:free"
     assert settings.temperature == 0.0
 
 
@@ -27,7 +27,7 @@ def test_bad_values_fail_early(monkeypatch):
 
 def test_api_key_is_hidden_when_printed(settings):
     assert "sk-test" not in str(settings)
-    assert "sk-test" not in repr(settings.openai_api_key)
+    assert "sk-test" not in repr(settings.openrouter_api_key)
 
 
 def test_get_llm_uses_settings(settings):

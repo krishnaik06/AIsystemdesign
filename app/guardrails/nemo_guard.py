@@ -37,7 +37,6 @@ NeMo is optional:  uv sync --extra nemo
 import asyncio
 import atexit
 import contextlib
-import os
 import threading
 from pathlib import Path
 
@@ -63,8 +62,9 @@ def load_config(config_dir: Path = CONFIG_DIR, model: str | None = None,
     for m in config.models:
         if m.type == "main":
             params = dict(m.parameters or {})
-            if api_key and not os.environ.get("OPENAI_API_KEY"):
+            if api_key:
                 params["api_key"] = api_key  # the key may live only in .env
+                params["base_url"] = "https://openrouter.ai/api/v1"
             m = m.model_copy(update={"model": model or m.model, "parameters": params})
         models.append(m)
     return config.model_copy(update={"models": models})
@@ -89,7 +89,11 @@ class NemoRails:
     def from_settings(cls, settings) -> "NemoRails":
         from nemoguardrails import Guardrails
 
-        key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
+        key = (
+            settings.openrouter_api_key.get_secret_value()
+            if settings.openrouter_api_key
+            else None
+        )
         return cls(Guardrails(load_config(model=settings.llm_model, api_key=key)))
 
     @classmethod

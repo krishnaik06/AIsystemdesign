@@ -34,7 +34,7 @@ def qdrant_url() -> str:
 
 @pytest.fixture
 def qdrant_settings(qdrant_url) -> Settings:
-    return Settings(_env_file=None, openai_api_key="sk-test-not-a-real-key",
+    return Settings(_env_file=None, openrouter_api_key="sk-test-not-a-real-key",
                     vector_store="qdrant", qdrant_url=qdrant_url,
                     collection_name=f"test_{uuid.uuid4().hex[:12]}",  # one per test
                     image_descriptions="off", web_search="off", sql_database="",

@@ -15,7 +15,7 @@ a good RAG answer says "I don't know" instead of making something up.
   quotes ✓     cited quotes really found in the passage they cite
   words        average answer length
 
-Needs OPENAI_API_KEY: about 3 LLM calls per question, per version (route, rerank,
+Needs OPENROUTER_API_KEY: about 3 LLM calls per question, per version (route, rerank,
 answer; with no conversation the rewrite costs nothing). A few cents per version.
 Retrieval comes from .env, so only the prompt changes between rows.
 """
@@ -75,9 +75,9 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = get_settings()
-    key = settings.openai_api_key
+    key = settings.openrouter_api_key
     if key is None or not key.get_secret_value().strip():
-        print("This experiment needs OPENAI_API_KEY in .env: it asks the LLM to answer.\n"
+        print("This experiment needs OPENROUTER_API_KEY in .env: it asks the LLM to answer.\n"
               "Free alternative: read the versions with  uv run python -m app.cli prompts")
         return
     from app.providers.embeddings import get_embeddings

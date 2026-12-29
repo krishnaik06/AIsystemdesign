@@ -177,7 +177,7 @@ are hard for *one* kind of search, and prints the hit rate and MRR (as in Sectio
 ```
 technique             hit rate    MRR
 keywords (BM25)            75%   0.65      ← free, no API key
-vector                     ..     ..       ← needs OPENAI_API_KEY (embeddings)
+vector                     ..     ..       ← needs OPENROUTER_API_KEY (embeddings)
 hybrid                     ..     ..
 hybrid+multi-query         ..     ..       ← + 1 LLM call per question
 hybrid+rerank              ..     ..       ← + 1 LLM call per question

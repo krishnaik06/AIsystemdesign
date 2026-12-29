@@ -261,7 +261,7 @@ A container platform (Section 19) restarts a server whose `/health` fails, and s
 traffic while `/health/ready` fails. If `/health` checked OpenAI, an OpenAI outage would make it
 restart every server over and over, for nothing.
 
-**Fail fast.** Without `OPENAI_API_KEY`, the server refuses to start, with one clear line,
+**Fail fast.** Without `OPENROUTER_API_KEY`, the server refuses to start, with one clear line,
 instead of failing on the first question.
 
 **Request ids** ([main.py](../../app/api/main.py) middleware): every response carries

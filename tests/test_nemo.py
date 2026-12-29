@@ -40,7 +40,7 @@ def test_the_config_has_an_input_and_an_output_rail():
 
 
 def test_the_model_and_key_come_from_the_settings(monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     config = load_config(model="gpt-test", api_key="sk-test")
     main = next(m for m in config.models if m.type == "main")
     assert main.model == "gpt-test"

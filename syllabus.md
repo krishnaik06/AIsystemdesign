@@ -73,7 +73,8 @@ from langchain_openai import ChatOpenAI
 
 def get_llm(settings) -> ChatOpenAI:
     return ChatOpenAI(model=settings.llm_model, temperature=settings.temperature,
-                      api_key=settings.openai_api_key)
+                      api_key=settings.openrouter_api_key.get_secret_value(),
+                      base_url=settings.openrouter_base_url)
 ```
 
 2. **A graph of small steps.** The RAG flow is a LangGraph graph. Every new feature is a new node or edge, so the flow stays easy to read.

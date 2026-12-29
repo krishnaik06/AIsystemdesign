@@ -70,7 +70,7 @@ def main() -> None:
 
     documents = load_path(ROOT / "data" / "sample")
     questions = json.loads(QUESTIONS.read_text(encoding="utf-8"))
-    key = settings.openai_api_key
+    key = settings.openrouter_api_key
     embeddings = None
     if key is not None and key.get_secret_value().strip():
         from app.providers.embeddings import get_embeddings
@@ -90,7 +90,10 @@ def main() -> None:
             row += f" {score['hit_rate']:>9.0%} {score['mrr']:>6.2f}"
         print(row)
     if embeddings is None:
-        print("\n(No OPENAI_API_KEY: showing chunk statistics only. Add a key to score retrieval.)")
+        print(
+            "\n(No OPENROUTER_API_KEY: showing chunk statistics only. "
+            "Add a key to score retrieval.)"
+        )
 
 
 if __name__ == "__main__":

@@ -192,7 +192,7 @@ uv run python scripts/compare_prompts.py --show
 
 ```
 prompt    answered  I don't know  quotes ✓  words
-v1             ../8          ../6        ..     ..   ← needs OPENAI_API_KEY
+v1             ../8          ../6        ..     ..   ← needs OPENROUTER_API_KEY
 v2             ../8          ../6        ..     ..
 ```
 

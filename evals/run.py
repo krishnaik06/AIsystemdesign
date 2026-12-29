@@ -276,9 +276,9 @@ def main(argv: list[str] | None = None) -> int:
     overrides = parse_overrides(args.set)
     settings = Settings(**overrides) if overrides else get_settings()
     mode = "free" if args.free else "full"
-    key = settings.openai_api_key
+    key = settings.openrouter_api_key
     if mode == "full" and (key is None or not key.get_secret_value().strip()):
-        print("The full evaluation needs OPENAI_API_KEY in .env (it asks the LLM).\n"
+        print("The full evaluation needs OPENROUTER_API_KEY in .env (it asks the LLM).\n"
               "Free alternative: uv run python -m evals.run --free")
         return 2
 

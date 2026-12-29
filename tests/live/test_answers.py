@@ -32,10 +32,10 @@ RUNS, NEED = 3, 2  # each question 3 times; 2 good answers pass (k-of-n)
 
 
 @pytest.fixture(scope="module")
-def live_settings(openai_key) -> Settings:
+def live_settings(openrouter_key) -> Settings:
     # Only the key comes from your environment; everything else is fixed, so the result
     # doesn't depend on what your .env happens to say today.
-    return Settings(_env_file=None, openai_api_key=openai_key, web_search="off",
+    return Settings(_env_file=None, openrouter_api_key=openrouter_key, web_search="off",
                     sql_database="", image_descriptions="off", grade_documents=False,
                     reranker="none", auth="off")
 

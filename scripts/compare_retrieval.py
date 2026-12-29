@@ -11,7 +11,7 @@ leave") trip up keyword search; exact terms ("Torstraße 88", "P2") trip up vect
   hit rate  share of questions whose answer was in the final top-k chunks (higher is better)
   MRR       mean reciprocal rank: 1.0 if the answer was always the FIRST chunk, 0.5 if second...
 
-"keywords" (BM25 alone) is free. Every other row needs OPENAI_API_KEY (embeddings), and the
+"keywords" (BM25 alone) is free. Every other row needs OPENROUTER_API_KEY (embeddings), and the
 rerank and multi-query rows also call the LLM once per question.
 """
 
@@ -103,9 +103,9 @@ def main() -> None:
         s = run_keywords(chunks, questions, args.top_k)
         print(f"{'keywords (BM25)':<20} {s['hit_rate']:>9.0%} {s['mrr']:>6.2f}")
 
-    key = settings.openai_api_key
+    key = settings.openrouter_api_key
     if key is None or not key.get_secret_value().strip():
-        print("\n(No OPENAI_API_KEY: only the free keyword row was run.)")
+        print("\n(No OPENROUTER_API_KEY: only the free keyword row was run.)")
         return
     from app.providers.embeddings import get_embeddings
     from app.providers.llm import get_llm

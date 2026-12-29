@@ -267,7 +267,7 @@ uv sync --extra nemo
 uv run pytest                                    # 484 passed, 37 skipped, 1 xfailed
 uv run pytest tests/test_nemo.py -v              # this section's 16, offline
 
-# Needs OPENAI_API_KEY (a few cents each)
+# Needs OPENROUTER_API_KEY (a few cents each)
 uv run python -m evals.attacks --compare         # four guards, one table
 uv run python -m evals.nemo_eval --judge gpt-4o  # NeMo's evaluation, with and without rails
 

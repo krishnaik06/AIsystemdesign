@@ -90,9 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = get_settings()
-    key = settings.openai_api_key
+    key = settings.openrouter_api_key
     if key is None or not key.get_secret_value().strip():
-        print("Drafting questions needs OPENAI_API_KEY in .env (the LLM writes them).")
+        print("Drafting questions needs OPENROUTER_API_KEY in .env (the LLM writes them).")
         return 2
     from app.ingestion.pipeline import chunk_path
     from app.providers.llm import get_llm

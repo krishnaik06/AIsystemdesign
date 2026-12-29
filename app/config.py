@@ -51,12 +51,12 @@ class Settings(BaseSettings):
 
     app_name: str = "DocuMind"
 
-    # ---- OpenAI ----
-    # SecretStr hides the key when printed or logged: it shows '**********'.
-    openai_api_key: SecretStr | None = None
-    llm_model: str = "gpt-4o-mini"
+    # ---- OpenRouter ----
+    openrouter_api_key: SecretStr | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    llm_model: str = "nvidia/nemotron-3.5-super-vl:free"
     temperature: float = 0.0
-    embedding_model: str = "text-embedding-3-small"
+    embedding_model: str = "openai/text-embedding-3-small"
 
     # ---- Vector store ----
     vector_store: Literal["chroma", "qdrant"] = "chroma"  # which database to use

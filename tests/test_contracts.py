@@ -28,22 +28,22 @@ LIVE = pytest.mark.live
 
 
 def live_settings(key: str) -> Settings:
-    return Settings(_env_file=None, openai_api_key=key)
+    return Settings(_env_file=None, openrouter_api_key=key)
 
 
-@pytest.fixture(params=["fake", pytest.param("openai", marks=LIVE)])
+@pytest.fixture(params=["fake", pytest.param("openrouter", marks=LIVE)])
 def embeddings(request):
     if request.param == "fake":
         return KeywordEmbeddings()
-    return get_embeddings(live_settings(request.getfixturevalue("openai_key")))
+    return get_embeddings(live_settings(request.getfixturevalue("openrouter_key")))
 
 
-@pytest.fixture(params=["fake", pytest.param("openai", marks=LIVE)])
+@pytest.fixture(params=["fake", pytest.param("openrouter", marks=LIVE)])
 def llm(request):
     if request.param == "fake":
         return ScriptedLLM(replies=[answer_json(
             "Full-time employees get 24 days of paid leave a year [1].", (1, "24 days"))])
-    return get_llm(live_settings(request.getfixturevalue("openai_key")))
+    return get_llm(live_settings(request.getfixturevalue("openrouter_key")))
 
 
 # ---------------------------------------------------------------

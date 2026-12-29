@@ -396,7 +396,7 @@ uv run python -m app.cli ask "how many days of paid leave do I get per year"   #
 uv run python -m app.cli ask "Compare the paid leave and the sick leave rules" --routing --trace
 uv run python -m app.cli usage
 
-# Measure (needs OPENAI_API_KEY, cents per run)
+# Measure (needs OPENROUTER_API_KEY, cents per run)
 uv run python -m evals.perf                       # where the time goes
 uv run python -m evals.perf --cache               # misses, then hits
 uv run python -m evals.perf --compare-routing --judge

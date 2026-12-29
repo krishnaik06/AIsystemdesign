@@ -71,7 +71,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 uv sync                                     # install everything into .venv
-cp .env.example .env                        # then paste your key after OPENAI_API_KEY=
+cp .env.example .env                        # then paste your key after OPENROUTER_API_KEY=
 uv run python scripts/check_setup.py        # ✅ / ❌ for Python, .env, key, and a test call
 ```
 

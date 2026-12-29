@@ -271,7 +271,7 @@ def cannot_connect(error: api.ApiError) -> None:
             "Since Section 7 this app talks to the API. Start it in a second terminal:\n\n"
             "`uv run python -m app.cli serve`\n\n"
             "then refresh this page. If `serve` stops with a message (for example "
-            "OPENAI_API_KEY is not set), fix that first. API somewhere else? Set "
+            "OPENROUTER_API_KEY is not set), fix that first. API somewhere else? Set "
             "`DOCUMIND_API_URL` in `.env`."
         )
     elif error.code in ("invalid_token", "not_authenticated") and "auth" in st.session_state:

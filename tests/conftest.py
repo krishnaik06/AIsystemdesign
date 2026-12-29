@@ -4,7 +4,8 @@ Shared test setup. Section 13 organises the tests in three layers:
     layer          folder              runs                          needs
     unit           tests/*.py          always (pytest)               nothing: offline, free
     integration    tests/integration/  pytest --integration          Docker: qdrant, postgres, redis
-    live           tests/live/         pytest --live                 OPENAI_API_KEY (costs cents)
+    live           tests/live/         pytest --live                 OPENROUTER_API_KEY
+                                                                 (costs cents)
 
 The folder decides the layer (pytest_collection_modifyitems below), so a test can't
 forget its marker. Without the flag a layer is SKIPPED, with a reason that says how
@@ -26,7 +27,7 @@ from tests.fakes import NetworkBlocked
 
 TESTS = Path(__file__).parent
 LAYERS = {"integration": "needs Docker services: docker compose up -d qdrant postgres redis",
-          "live": "calls OpenAI (needs OPENAI_API_KEY, costs a few cents)"}
+          "live": "calls OpenRouter (needs OPENROUTER_API_KEY, costs a few cents)"}
 
 
 def pytest_addoption(parser):
@@ -105,7 +106,7 @@ def settings() -> Settings:
     adds one). tests/test_agentic.py switches them on where it needs them.
     Section 10: no image descriptions (one vision call per image); tests/test_multimodal.py
     passes a fake describer instead."""
-    return Settings(_env_file=None, openai_api_key="sk-test-not-a-real-key",
+    return Settings(_env_file=None, openrouter_api_key="sk-test-not-a-real-key",
                     web_search="off", sql_database="", grade_documents=False,
                     image_descriptions="off")
 
@@ -134,10 +135,12 @@ def snapshot(request):
 
 
 @pytest.fixture(scope="session")
-def openai_key() -> str:
+def openrouter_key() -> str:
     """The real key, for live tests only (read from the environment or .env)."""
-    configured = Settings().openai_api_key
-    key = os.environ.get("OPENAI_API_KEY") or (configured.get_secret_value() if configured else "")
+    configured = Settings().openrouter_api_key
+    key = os.environ.get("OPENROUTER_API_KEY") or (
+        configured.get_secret_value() if configured else ""
+    )
     if not key or key.startswith("sk-test"):
-        pytest.fail("live tests need OPENAI_API_KEY (in the environment or .env)")
+        pytest.fail("live tests need OPENROUTER_API_KEY (in the environment or .env)")
     return key

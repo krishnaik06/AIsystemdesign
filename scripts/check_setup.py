@@ -26,10 +26,10 @@ def check_env_file() -> tuple[bool, str]:
 
 
 def check_api_key() -> tuple[bool, str]:
-    key = get_settings().openai_api_key
+    key = get_settings().openrouter_api_key
     if key is None or not key.get_secret_value().strip():
-        return False, "OPENAI_API_KEY is empty in .env"
-    return True, "OPENAI_API_KEY is set"
+        return False, "OPENROUTER_API_KEY is empty in .env"
+    return True, "OPENROUTER_API_KEY is set"
 
 
 def check_llm() -> tuple[bool, str]:

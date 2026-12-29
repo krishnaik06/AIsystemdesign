@@ -401,7 +401,7 @@ both: when they disagree, find out why.
 | Job | Runs | Needs | Cost |
 |---|---|---|---|
 | **Retrieval eval (free)** | `evals.run --free --gate` | nothing | free, ~10 s |
-| **Full eval** | `evals.run --gate` | the `OPENAI_API_KEY` repository secret | a few cents |
+| **Full eval** | `evals.run --gate` | the `OPENROUTER_API_KEY` repository secret | a few cents |
 
 Without the secret (or on a pull request from a fork, which never gets secrets), the full
 job is skipped with a notice and the free gate still runs. The full report is uploaded as
@@ -472,7 +472,7 @@ uv run python -m evals.run --free --set chunk_size=300 --gate     # fails: MRR d
 uv run pytest tests/test_evals.py -q
 ```
 
-With `OPENAI_API_KEY` in `.env` (about 5 calls per question, a few cents with gpt-4o-mini):
+With `OPENROUTER_API_KEY` in `.env` (about 5 calls per question, a few cents):
 
 ```bash
 uv run python -m evals.run --show                     # the real pipeline, judged
