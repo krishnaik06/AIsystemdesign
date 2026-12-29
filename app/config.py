@@ -151,7 +151,7 @@ class Settings(BaseSettings):
     #   llm     a vision model describes each image in words; the description is embedded
     #           and searched like any chunk. One call per image, at ingestion only
     image_descriptions: ImageDescriptions = "llm"
-    vision_model: str = ""  # the model that reads images. Empty = LLM_MODEL (gpt-4o-mini can)
+    vision_model: str = ""  # the model that reads images. Empty = LLM_MODEL.
     image_dir: str = "storage/images"  # where extracted images are kept, so the UI can show them
 
     # ---- Users and tenants (Section 11) ----
