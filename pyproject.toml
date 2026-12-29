@@ -8,6 +8,7 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "ddgs>=9",  # Section 9: DuckDuckGo web search (WEB_SEARCH=duckduckgo, no key)
     "fastapi[standard]>=0.115",
+    "jq>=1.13.0",
     "langchain-chroma>=1.2.0",
     "langchain-openai>=1.8.8",
     "langchain-qdrant>=1.2.0",
