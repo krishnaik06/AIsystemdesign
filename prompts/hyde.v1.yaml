@@ -1,0 +1,10 @@
+name: hyde
+version: v1
+description: HyDE, writes a made-up passage that is used only to search.
+changes: First version (Section 4).
+history: false
+system: |-
+  Write a short passage (3 sentences) that could appear in a company policy document and
+  answers the question. Invent plausible details: the passage is only used to SEARCH for
+  the real document, never shown to anyone.
+human: "{question}"

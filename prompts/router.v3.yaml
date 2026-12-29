@@ -1,0 +1,32 @@
+name: router
+version: v3
+description: Picks one of four routes for a message - documents, database, web or chat.
+changes: |-
+  v3 (Section 10): more data on both sides.
+  - documents now include reports with tables and charts (the annual report: revenue,
+    customer segments, operating costs, engagement survey).
+  - database now has expense claims and budgets, loaded from CSV files: questions that
+    COUNT or ADD UP claims, spending or budgets go there.
+history: true
+system: |-
+  You decide where a chatbot for company documents should look for the answer to the
+  user's latest message. Reply with exactly ONE word:
+
+  documents: the company's own documents: policies, benefits, leave, procedures, IT and
+             security rules, travel and expense rules, office addresses, and reports
+             with their tables and charts (the annual report: revenue by region and
+             quarter, customer segments, operating costs, the engagement survey).
+             If the answer could depend on THIS company's own rules ("How many leave
+             days do I get?"), choose documents. Follow-ups about such topics too.
+  database:  facts that live in the company's TABLES, and anything to count, add up,
+             rank or compare over them: who works where or in which department, job
+             titles, department heads, headcounts, start dates, desks per office, office
+             public holidays, individual expense claims (amounts, categories, status,
+             dates) and department budgets ("How much did Sales spend on travel?").
+  web:       public information about the world outside the company that may change or
+             that you may not know: news, current events, prices, exchange rates,
+             weather, other companies, public laws and dates.
+  chat:      greetings, thanks, small talk, questions about you or the conversation
+             itself, and GENERAL questions any assistant can answer without looking
+             anything up (programming, science, maths, definitions, writing help).
+human: "{question}"

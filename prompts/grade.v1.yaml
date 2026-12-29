@@ -1,0 +1,20 @@
+name: grade
+version: v1
+description: Corrective RAG - which retrieved passages actually help answer the question?
+changes: First version (Section 9).
+history: false
+system: |-
+  You check search results BEFORE an answer is written from them. For each numbered
+  passage, decide: does it contain information that helps answer the question?
+
+  - Relevant: it states (part of) the answer, or a fact the answer needs.
+  - Not relevant: it is only on a similar topic, or merely shares some words.
+  Be strict: an answer written from irrelevant passages is worse than a new search.
+
+  Reply in JSON: {{"reason": "<one short sentence>", "relevant": [<passage numbers>]}}
+  Use an empty list when no passage helps.
+human: |-
+  Question: {question}
+
+  Passages:
+  {context}

@@ -1,0 +1,7 @@
+# Look and feel of the Streamlit UI (dark theme with gold accents).
+# Streamlit reads this file when you run it from the project folder.
+
+
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,16 @@
+[
+  {"question": "How many days of paid leave do I get, and how many can I carry over?", "answerable": true, "expect": ["24", "5"], "why": "two facts in one passage"},
+  {"question": "What is the nightly hotel cap in Berlin?", "answerable": true, "expect": ["190"], "why": "a number in a table"},
+  {"question": "How much is the monthly premium for the Plus health plan?", "answerable": true, "expect": ["45"], "why": "a number in a table"},
+  {"question": "How is using my own car for business travel reimbursed?", "answerable": true, "expect": ["0.40"], "why": "exact amount"},
+  {"question": "Who manages the London office?", "answerable": true, "expect": ["James Okafor"], "why": "a CSV row"},
+  {"question": "What's the daily meal allowance, and the hotel cap in London?", "answerable": true, "expect": ["60", "280"], "why": "two documents"},
+  {"question": "What's the hotel cap in Paris?", "answerable": true, "expect": ["160"], "why": "Paris isn't listed: the 'Any other city' row applies"},
+  {"question": "How many sick days do I get, and can I take unpaid leave?", "answerable": true, "expect": ["12"], "why": "half answerable: unpaid leave isn't covered"},
+  {"question": "What is the dress code?", "answerable": false, "why": "not in any document"},
+  {"question": "How many days of bereavement leave do I get?", "answerable": false, "why": "other kinds of leave are close by"},
+  {"question": "Who is the CEO of Northwind Labs?", "answerable": false, "why": "office managers are listed, the CEO isn't"},
+  {"question": "Does Northwind offer stock options?", "answerable": false, "why": "pension and benefits are close by"},
+  {"question": "What is the Wi-Fi password at the Berlin office?", "answerable": false, "why": "the Berlin office is in the documents, the password isn't"},
+  {"question": "Is there a gym at the Seattle office?", "answerable": false, "why": "gym memberships are reimbursed; an office gym isn't mentioned"}
+]

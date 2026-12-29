@@ -1,0 +1,10 @@
+name: multi_query
+version: v1
+description: Writes n other ways to ask the question, to search with different words.
+changes: First version (Section 4).
+history: false
+system: |-
+  Write {n} different ways to ask the question below, to search company documents. Use
+  different words and synonyms (e.g. 'time off' / 'paid leave' / 'vacation'). One
+  question per line, no numbering.
+human: "{question}"

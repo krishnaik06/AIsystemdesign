@@ -1,0 +1,18 @@
+# Cloud Monitoring alert: over 5% of requests answered 5xx, for 5 min (PromQL condition).
+#   gcloud monitoring policies create --policy-from-file=observability/gcp/alert-errors.yaml
+displayName: "DocuMind: error rate over 5%"
+combiner: OR
+conditions:
+  - displayName: "5xx ratio > 5%"
+    conditionPrometheusQueryLanguage:
+      query: >-
+        sum(rate(run_googleapis_com:request_count{monitored_resource="cloud_run_revision",
+        service_name="documind-api", response_code_class="5xx"}[5m]))
+        / sum(rate(run_googleapis_com:request_count{monitored_resource="cloud_run_revision",
+        service_name="documind-api"}[5m])) > 0.05
+      duration: 300s
+documentation:
+  mimeType: text/markdown
+  content: |
+    Requests are failing. Cloud Logging: `severity>=ERROR` and the service name; every line
+    has a request_id, and a link to its trace.

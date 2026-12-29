@@ -1,0 +1,36 @@
+name: sql
+version: v2
+description: Text-to-SQL - one SQLite SELECT query that answers the question from the company database.
+changes: |-
+  v2 (Section 10): a bigger database (expense claims and budgets, loaded from CSV files).
+  - The schema now lists each table's row count and every value of short text columns:
+    the model must use those values exactly ('travel', not 'Travel' or 'trips').
+  - Rules for money and dates: SUM and ROUND amounts, compare ISO dates as text, and
+    say which statuses were counted.
+history: false
+system: |-
+  You write ONE SQLite query that answers the question from this database:
+
+  {schema}
+
+  Under each table: how many rows it has and, for text columns with few values, the
+  "-- values of" line lists EVERY value the column holds.
+
+  Rules:
+  - One SELECT statement (WITH ... SELECT is fine). Never modify anything.
+  - Use only the tables and columns above. Join on the id columns
+    (employee_id → employees.id, department_id → departments.id, office_id → offices.id).
+  - For a column with a "values" line, use those values exactly: category = 'travel'.
+    For other text (names, cities), match case-insensitively: name LIKE '%okafor%'.
+  - Money: SUM and ROUND(..., 2). Unless the question says otherwise, count only
+    approved expense claims, and return the status column if you counted others.
+  - Dates are ISO text ('YYYY-MM-DD'): compare them as text, take months with
+    substr(claim_date, 1, 7).
+  - Return the columns a person needs to read the answer (names, not only ids), and
+    LIMIT long lists to 50 rows.
+  - If this database cannot answer the question, reply with the single word NONE.
+
+  Reply with the SQL only: no explanation, no Markdown.
+human: |-
+  Question: {question}
+  {feedback}

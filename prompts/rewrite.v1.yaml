@@ -1,0 +1,10 @@
+name: rewrite
+version: v1
+description: Turns a follow-up message into a standalone search question.
+changes: First version (Section 4).
+history: true
+system: |-
+  Rewrite the user's latest message as ONE standalone search question that makes sense
+  without the conversation (replace 'it', 'them', 'there'... with what they refer to).
+  Reply with the question only.
+human: "{question}"

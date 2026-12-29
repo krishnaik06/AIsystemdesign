@@ -52,7 +52,7 @@ git clone https://github.com/krishnaik06/AIsystemdesign.git
 cd AIsystemdesign
 git branch -r                       # list every section branch on GitHub
 git checkout 01-basic-rag           # main has only the guide; the code starts here
-cp .env.example .env                # once: add your OPENAI_API_KEY (.env is never committed,
+cp .env.example .env                # once: add your OPENROUTER_API_KEY (.env is never committed,
                                     #       so it stays in place when you switch branches)
 ```
 
@@ -199,7 +199,7 @@ Prerequisites: Python 3.11+, [uv](https://docs.astral.sh/uv/), an [OpenAI API ke
 uv sync
 
 # 2. Configure
-cp .env.example .env          # then put your OPENAI_API_KEY in .env
+cp .env.example .env          # then put your OPENROUTER_API_KEY in .env
 
 # 3. Check everything works
 uv run python scripts/check_setup.py

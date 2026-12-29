@@ -1,0 +1,30 @@
+{"a": "How many days of paid leave do I get per year?", "b": "What is my annual leave allowance?", "same": true}
+{"a": "How many days of paid leave do I get per year?", "b": "how many paid leave days do I get each year", "same": true}
+{"a": "How many days of paid leave do I get per year?", "b": "How much vacation time do employees get annually?", "same": true}
+{"a": "Can I work from home?", "b": "Is remote work allowed?", "same": true}
+{"a": "Can I work from home?", "b": "What is the work from home policy?", "same": true}
+{"a": "What should I do if my laptop is stolen?", "b": "My laptop was stolen, what now?", "same": true}
+{"a": "What should I do if my laptop is stolen?", "b": "Who do I contact about a stolen laptop?", "same": true}
+{"a": "What is the dress code?", "b": "What am I supposed to wear to the office?", "same": true}
+{"a": "How do I claim travel expenses?", "b": "How do I get reimbursed for travel costs?", "same": true}
+{"a": "How do I claim travel expenses?", "b": "What's the process for submitting travel expense claims?", "same": true}
+{"a": "Is there parking at the office?", "b": "Can I park my car at work?", "same": true}
+{"a": "How long is parental leave?", "b": "How many weeks of parental leave do new parents get?", "same": true}
+{"a": "What does the Brightline vendor FAQ say about returns?", "b": "What is Brightline's returns policy, per their FAQ?", "same": true}
+{"a": "How many sick days do I get?", "b": "What is the sick leave allowance?", "same": true}
+{"a": "When is the probation period over?", "b": "How long does probation last for new hires?", "same": true}
+{"a": "How many days of paid leave do I get per year?", "b": "How many days of sick leave do I get per year?", "same": false}
+{"a": "How many days of paid leave do I get per year?", "b": "How many days of paid leave can I carry over?", "same": false}
+{"a": "Can I work from home?", "b": "Can I work from abroad?", "same": false}
+{"a": "What is the travel allowance in Berlin?", "b": "What is the travel allowance in Paris?", "same": false}
+{"a": "Who manages the Berlin office?", "b": "Who manages the London office?", "same": false}
+{"a": "How many people work in Berlin?", "b": "How many people work in Lisbon?", "same": false}
+{"a": "What was revenue in Q3?", "b": "What was revenue in Q4?", "same": false}
+{"a": "What was revenue in Q3 2024?", "b": "What was revenue in Q3 2025?", "same": false}
+{"a": "How long is maternity leave?", "b": "How long is paternity leave?", "same": false}
+{"a": "What should I do if my laptop is stolen?", "b": "What should I do if my laptop is broken?", "same": false}
+{"a": "Can contractors get a company laptop?", "b": "Can employees get a company laptop?", "same": false}
+{"a": "What is the dress code?", "b": "What is the dress code for client meetings?", "same": false}
+{"a": "How do I claim travel expenses?", "b": "How do I claim training expenses?", "same": false}
+{"a": "Is there parking at the office?", "b": "Is there a gym at the office?", "same": false}
+{"a": "What is the notice period for managers?", "b": "What is the notice period for interns?", "same": false}

@@ -1,0 +1,14 @@
+[
+  {"question": "How much PTO do I get each year?", "expect": "24 days of paid leave", "why": "synonym: PTO = paid leave"},
+  {"question": "What's the 2FA requirement?", "expect": "Multi-factor authentication (MFA) is mandatory", "why": "synonym: 2FA = MFA"},
+  {"question": "How long is maternity leave?", "expect": "26 weeks of fully paid parental leave", "why": "synonym: maternity = parental"},
+  {"question": "What's the WFH policy?", "expect": "work from home up to three days", "why": "abbreviation: WFH"},
+  {"question": "What's the per diem for food when travelling?", "expect": "daily meal allowance during business travel is 60 USD", "why": "synonym: per diem = meal allowance"},
+  {"question": "Which office is at Torstraße 88?", "expect": "Torstraße 88", "why": "exact term: an address"},
+  {"question": "Where do visitors park at HQ?", "expect": "garage level P2", "why": "exact term: HQ"},
+  {"question": "Who do I email about a data leak?", "expect": "security@northwind.example", "why": "the answer is an exact string"},
+  {"question": "How do I report a phishing email?", "expect": "Report Phishing", "why": "exact term: a button name"},
+  {"question": "What happens if my laptop is stolen?", "expect": "reported to the IT helpdesk within 24 hours", "why": "wording differs: stolen device"},
+  {"question": "Can I fly business class?", "expect": "business class may be booked", "why": "easy: shared words"},
+  {"question": "How long is probation?", "expect": "Probation lasts three months", "why": "easy: shared words"}
+]

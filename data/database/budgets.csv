@@ -1,0 +1,37 @@
+department_id,year,category,budget_usd
+1,2026,travel,15600
+1,2026,lodging,9100
+1,2026,meals,1600
+1,2026,training,3900
+1,2026,equipment,2800
+1,2026,client entertainment,1500
+2,2026,travel,31200
+2,2026,lodging,18200
+2,2026,meals,3200
+2,2026,training,7700
+2,2026,equipment,5600
+2,2026,client entertainment,3100
+3,2026,travel,15600
+3,2026,lodging,9100
+3,2026,meals,1600
+3,2026,training,3900
+3,2026,equipment,2800
+3,2026,client entertainment,1500
+4,2026,travel,15600
+4,2026,lodging,9100
+4,2026,meals,1600
+4,2026,training,3900
+4,2026,equipment,2800
+4,2026,client entertainment,1500
+5,2026,travel,15600
+5,2026,lodging,9100
+5,2026,meals,1600
+5,2026,training,3900
+5,2026,equipment,2800
+5,2026,client entertainment,1500
+6,2026,travel,31200
+6,2026,lodging,18200
+6,2026,meals,3200
+6,2026,training,7700
+6,2026,equipment,5600
+6,2026,client entertainment,3100

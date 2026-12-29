@@ -1,0 +1,9 @@
+# Grafana reads this at startup: Prometheus is its data source, no clicking needed.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true

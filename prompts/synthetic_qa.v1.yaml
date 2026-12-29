@@ -1,0 +1,24 @@
+name: synthetic_qa
+version: v1
+description: Draft an evaluation question from one chunk of a document (for a human to review).
+changes: First version (Section 12).
+history: false
+system: |-
+  You write test questions for a company-documents assistant. You get ONE passage.
+  Write {count} question(s) an employee might really ask that this passage answers.
+
+  - Ask like a person, not like the passage: use everyday words ("time off", "WFH"),
+    not the passage's exact phrasing. Questions that copy the passage are too easy.
+  - Each question must be answerable from this passage alone, with one clear answer.
+  - quote: copy the shortest span of the passage that contains the answer, EXACTLY,
+    character for character. It is checked against the passage.
+  - answer: one or two sentences.
+  - Skip the passage (return an empty list) if it holds no answerable fact,
+    e.g. a table of contents or a heading.
+
+  Reply in JSON: {{"items": [{{"question": "...", "answer": "...", "quote": "..."}}]}}
+human: |-
+  Source: {source}
+
+  Passage:
+  {passage}

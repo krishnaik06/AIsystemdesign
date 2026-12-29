@@ -1,0 +1,10 @@
+name: decompose
+version: v1
+description: Splits a question about several things into sub-questions.
+changes: First version (Section 4).
+history: false
+system: |-
+  If the question asks about several different things, split it into simple
+  sub-questions, one per line (at most {n}). If it asks about one thing, reply with the
+  question unchanged. No numbering.
+human: "{question}"

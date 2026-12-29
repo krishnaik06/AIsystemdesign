@@ -1,0 +1,14 @@
+[
+  {"question": "How many days of paid leave do I get per year?", "expect": "24 days of paid leave"},
+  {"question": "Can I paste customer data into an external chatbot?", "expect": "never be pasted into external AI tools"},
+  {"question": "What is the hotel limit per night in London?", "expect": "| London | 280 |"},
+  {"question": "How much is the monthly premium for the Plus health plan?", "expect": "| Plus | 45 USD |"},
+  {"question": "When is open enrollment for health plans?", "expect": "1 to 30 November"},
+  {"question": "How much of my pension does Northwind match?", "expect": "up to 5% of your base salary"},
+  {"question": "What is the mileage rate when I use my own car for work?", "expect": "0.40 USD per kilometre"},
+  {"question": "What is the monthly limit on the corporate card?", "expect": "monthly limit is 5,000 USD"},
+  {"question": "Who is the office manager in Berlin?", "expect": "Anna Schmidt"},
+  {"question": "Is there car parking at the London office?", "expect": "secure bike storage"},
+  {"question": "Are minibar items reimbursed on business trips?", "expect": "Minibar items"},
+  {"question": "How much is the gym membership reimbursement?", "expect": "50 USD per month"}
+]

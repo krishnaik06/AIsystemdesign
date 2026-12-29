@@ -1,0 +1,63 @@
+# Services DocuMind can use. Start one with:   docker compose up -d qdrant   (or redis, postgres)
+# Stop with:                                    docker compose down
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.15.1   # pinned: the same minor version as qdrant-client (uv.lock)
+    ports:
+      - "6333:6333"   # REST API + web dashboard: http://localhost:6333/dashboard
+      - "6334:6334"   # gRPC
+    volumes:
+      - ./storage/qdrant_server:/qdrant/storage   # vectors survive container restarts
+
+  # Section 8: session stores. SESSION_STORE=redis or postgres in .env (+ the extra:
+  # uv sync --extra redis / --extra postgres). The default, sqlite, needs no server.
+  # Section 17: also the ingestion queue and job statuses (INGEST_QUEUE=redis). Several
+  # workers need qdrant too: Chroma's local files are not safe for several processes.
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"   # REDIS_URL=redis://localhost:6379/0
+    volumes:
+      - ./storage/redis:/data   # conversations survive container restarts
+
+  postgres:
+    image: postgres:17
+    ports:
+      - "5432:5432"   # POSTGRES_URL=postgresql://documind:documind@localhost:5432/documind
+    environment:
+      POSTGRES_USER: documind
+      POSTGRES_PASSWORD: documind   # a local demo password: never reuse it on a server
+      POSTGRES_DB: documind
+    volumes:
+      - ./storage/postgres:/var/lib/postgresql/data
+
+  # Section 16: the monitoring stack, for your machine.
+  #   docker compose up -d prometheus grafana jaeger
+  # and run the API with METRICS=true (the default) and TRACING=otel.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9090:9090"   # http://localhost:9090 · Status → Targets · Alerts
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # the API on your machine (Linux needs this)
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports:
+      - "3000:3000"   # http://localhost:3000 · Dashboards → DocuMind
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # a local demo: no login.
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer       # never like this on a server
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.9.0
+    ports:
+      - "16686:16686"   # http://localhost:16686 · the traces
+      - "4318:4318"     # OTLP over HTTP: OTEL_ENDPOINT=http://localhost:4318/v1/traces

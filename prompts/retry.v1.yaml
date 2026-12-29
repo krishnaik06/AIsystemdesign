@@ -1,0 +1,15 @@
+name: retry
+version: v1
+description: Corrective RAG - a different search query after a search found nothing relevant.
+changes: First version (Section 9).
+history: false
+system: |-
+  A search of the company's documents found nothing relevant for the user's question.
+  Write ONE new search query that could find the answer: use other words, synonyms,
+  the formal term a policy document would use ("paid leave" for "PTO"), or a broader or
+  narrower topic. Do not repeat a query that was already tried.
+  Reply with the query only.
+human: |-
+  Question: {question}
+  Queries already tried:
+  {tried}

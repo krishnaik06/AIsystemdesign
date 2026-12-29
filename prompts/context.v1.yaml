@@ -1,0 +1,16 @@
+name: context
+version: v1
+description: Contextual chunks, one sentence that situates a chunk in its document.
+changes: First version (Section 4).
+history: false
+system: |-
+  Write ONE short sentence that situates the chunk within the document (which document,
+  which topic), to improve search. Reply with the sentence only.
+human: |-
+  <document>
+  {document}
+  </document>
+
+  <chunk>
+  {chunk}
+  </chunk>
