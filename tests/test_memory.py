@@ -13,6 +13,7 @@ named documind_test. Point them elsewhere with TEST_REDIS_URL and TEST_POSTGRES_
 
 import os
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import fakeredis
 import pytest
@@ -20,6 +21,7 @@ from langchain_core.language_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import ValidationError
 
+import app.memory.store as memory_store
 from app.config import Settings
 from app.generation.generator import HISTORY_LIMIT, recent
 from app.memory import ConversationMemory, SessionNotFound, get_session_store
@@ -74,6 +76,21 @@ def store(request):
 
 def turn(question: str, answer: str) -> list[StoredMessage]:
     return [StoredMessage("user", question), StoredMessage("assistant", answer)]
+
+
+def test_now_advances_when_system_clock_repeats(monkeypatch):
+    previous = datetime.now(UTC)
+    monkeypatch.setattr(memory_store, "_last_now", previous)
+
+    class RepeatedClock:
+        @staticmethod
+        def now(tz):
+            return previous
+
+    monkeypatch.setattr(memory_store, "datetime", RepeatedClock)
+    assert memory_store.now() == (
+        previous + timedelta(microseconds=1)
+    ).isoformat(timespec="microseconds")
 
 
 # ---------------------------------------------------------------

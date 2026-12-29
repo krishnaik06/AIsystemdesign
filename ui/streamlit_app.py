@@ -38,9 +38,9 @@ from ui.safe_markdown import inert  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 LOGO = ROOT / "ui" / "assets" / "logo.png"
-GOLD = "#D4A537"
+GOLD = "#D4933E"
 
-st.set_page_config(page_title="DocuMind · Knowledge Assistant", page_icon=str(LOGO), layout="wide")
+st.set_page_config(page_title="KoolRAG", page_icon=str(LOGO), layout="wide")
 st.logo(str(LOGO), size="large")  # top of the sidebar
 LOGO_B64 = base64.b64encode(LOGO.read_bytes()).decode()  # for the logo next to the title
 
@@ -255,7 +255,7 @@ def show_assistant(message: dict) -> None:
 def header(subtitle: str) -> None:
     st.markdown(
         f'<div class="app-header"><img class="app-logo" src="data:image/png;base64,{LOGO_B64}" '
-        'alt="KN logo"><div><div class="app-title">Enterprise AI Knowledge Assistant</div>'
+        'alt="KN logo"><div><div class="app-title">Agentic RAG</div>'
         f'<div class="app-subtitle">{html.escape(subtitle)}</div></div></div>',
         unsafe_allow_html=True,
     )

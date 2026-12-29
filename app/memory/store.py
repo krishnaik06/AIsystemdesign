@@ -23,21 +23,34 @@ import json
 import secrets
 import sqlite3
 import threading
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from app.config import ROOT, Settings
 
 Role = Literal["user", "assistant"]
 TITLE_LENGTH = 60  # a session is titled with the start of its first question
+_now_lock = threading.Lock()
+_last_now: datetime | None = None
 
 
 def now() -> str:
-    """The time as ISO text, UTC: sorts correctly as plain text in every backend."""
-    return datetime.now(UTC).isoformat(timespec="microseconds")
+    """Monotonic ISO text, UTC: sorts correctly as plain text in every backend."""
+    global _last_now
+    with _now_lock:
+        stamp = datetime.now(UTC)
+        if _last_now is not None and stamp <= _last_now:
+            stamp = _last_now + timedelta(microseconds=1)
+        _last_now = stamp
+        return stamp.isoformat(timespec="microseconds")
+
+
+def _timestamp_score(stamp: str) -> int:
+    """Exact Unix microseconds, safely representable as a Redis sorted-set score."""
+    delta = datetime.fromisoformat(stamp).astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
+    return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
 def new_id() -> str:
@@ -290,9 +303,10 @@ class RedisSessionStore(SessionStore):
 
     def _touch(self, pipe, session_id: str, stamp: str, owner: str) -> None:
         info, messages = self._keys(session_id)
+        score = _timestamp_score(stamp)
         pipe.hset(info, "updated_at", stamp)
-        pipe.zadd(self.INDEX, {session_id: time.time()})
-        pipe.zadd(self._index(owner), {session_id: time.time()})
+        pipe.zadd(self.INDEX, {session_id: score})
+        pipe.zadd(self._index(owner), {session_id: score})
         pipe.expire(info, self.ttl)
         pipe.expire(messages, self.ttl)
 
