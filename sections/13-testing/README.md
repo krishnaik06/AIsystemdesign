@@ -416,11 +416,12 @@ does what the code expects.** Run them before changing `LLM_MODEL` or a prompt v
 on `localhost`, and stop after. Pin the same image versions there as in
 `docker-compose.yml`.
 
-**Coverage** (`pytest --cov`, configured in `pyproject.toml`): the unit tests run 87% of
-the lines in `app/` and `evals/`. The floor is 85%, so coverage can't quietly drop. The
-gaps are in the CLI and the scripts that need a key. Coverage is a floor, not a goal:
-100% of lines run doesn't mean 100% of behaviour checked. Every test in the integration
-and live tables above adds behaviour that line coverage can't see.
+**Coverage** (`pytest --cov`, configured in `pyproject.toml`): the offline unit tests
+measure `app/` and `evals/` against an 85% floor. Optional NeMo, the long-running worker
+launcher, and paid model benchmark entry points are omitted; they need their own
+environment-backed checks. The remaining gaps are mostly in the CLI. Coverage is a floor,
+not a goal: 100% of lines run doesn't mean 100% of behaviour checked. Every test in the
+integration and live tables above adds behaviour that line coverage can't see.
 
 ## 🛠️ What changed in the code
 

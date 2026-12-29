@@ -83,6 +83,14 @@ filterwarnings = ["error:Qdrant client version:UserWarning"]
 # floor, so coverage can't quietly drop. (A floor, not a goal: 100% covered ≠ well tested.)
 [tool.coverage.run]
 source = ["app", "evals"]
+# These entry points require optional NeMo, a long-running worker, or paid model calls.
+omit = [
+    "*/app/guardrails/nemo_guard.py",
+    "*/app/workers/__main__.py",
+    "*/evals/cache_eval.py",
+    "*/evals/nemo_eval.py",
+    "*/evals/perf.py",
+]
 
 [tool.coverage.report]
 fail_under = 85

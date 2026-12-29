@@ -13,8 +13,10 @@ from langchain_core.language_models import FakeListChatModel
 from app.config import ROOT, Settings
 from app.graph.builder import build_graph
 from app.ingestion.pipeline import chunk_path
+from app.observability.feedback import FeedbackStore
 from evals import run as runner
 from evals.dataset import DEFAULT_DATASET, Example, load_dataset, save_dataset
+from evals.feedback import candidates, slug
 from evals.judge import judge_answer
 from evals.metrics import (
     contains,
@@ -248,6 +250,48 @@ def test_set_rejects_settings_that_do_not_exist():
     assert runner.parse_overrides(["top_k=6"]) == {"top_k": "6"}
     with pytest.raises(SystemExit):
         runner.parse_overrides(["topk=6"])
+
+
+def test_feedback_candidates_are_unique_and_keep_review_context():
+    taken = set()
+    assert slug("How much leave?", taken) == "fb-how-much-leave"
+    assert slug("How much leave?", taken) == "fb-how-much-leave-2"
+    assert slug("?!", taken) == "fb-question"
+
+    store = FeedbackStore()
+    store.remember(
+        request_id="down",
+        run_id="run-1",
+        user_id="northwind:alice",
+        tenant="northwind",
+        question="How much leave?",
+        answer="The wrong number was 20.",
+        route="documents",
+        model="model-a",
+        sources="handbook.md,policy.pdf",
+    )
+    store.add("down", 0, 'Wrong year: "2025".')
+    store.remember(
+        request_id="up",
+        run_id="run-2",
+        user_id="northwind:alice",
+        tenant="northwind",
+        question="Where is the office?",
+        answer="Seattle.",
+        route="documents",
+        model="model-a",
+        sources="offices.csv",
+    )
+    store.add("up", 1)
+
+    lines = candidates(store, since="")
+    assert len(lines) == 4
+    assert lines[0].startswith("// 👎")
+    assert '"Wrong year: \\"2025\\"."' in lines[2]
+    saved = Example.model_validate_json(lines[3])
+    assert saved.question == "How much leave?"
+    assert saved.sources == ["handbook.md", "policy.pdf"]
+    assert saved.kind == "feedback"
 
 
 # ---------------------------------------------------------------
