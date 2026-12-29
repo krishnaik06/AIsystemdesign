@@ -38,7 +38,7 @@ from ui.safe_markdown import inert  # noqa: E402
 
 SAMPLE_DIR = ROOT / "data" / "sample"
 LOGO = ROOT / "ui" / "assets" / "logo.png"
-GOLD = "#D4933E"
+GOLD = "#0C0B0A"
 
 st.set_page_config(page_title="KoolRAG", page_icon=str(LOGO), layout="wide")
 st.logo(str(LOGO), size="large")  # top of the sidebar
@@ -48,7 +48,9 @@ st.markdown(
     f"""
 <style>
   .app-header   {{ display: flex; align-items: center; gap: 1rem; }}
-  .app-logo     {{ height: 3.6rem; }}
+  .app-logo     {{ height: 6rem; }}
+  [data-testid="stSidebarLogo"] {{ height: 6rem !important; max-height: none !important;
+                                  width: auto !important; max-width: 100% !important; }}
   .app-title    {{ color: {GOLD}; font-size: 1.6rem; font-weight: 700; margin: 0; }}
   .app-subtitle {{ color: #B9B6B0; margin: .25rem 0 0 0; }}
   .user-bubble  {{ background: #33343A; border-radius: 10px; padding: .6rem .9rem;
